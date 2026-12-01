@@ -217,78 +217,25 @@ async function creditRoamingSettlement(settlementId, deps = {}) {
         };
       }
 
-      const walletRef = firestore.collection(WALLET_COLLECTION).doc(settlement.visitedOwnerId);
-      const walletSnap = await transaction.get(walletRef);
-
-      let walletData;
-      if (walletSnap.exists) {
-        walletData = walletSnap.data();
-      } else {
-        walletData = { ownerId: settlement.visitedOwnerId, balance: 0, transactions: [] };
-      }
-
-      const existingTx = (walletData.transactions || []).find(
-        (t) => t.referenceId === settlement.idempotencyKey
-      );
-      if (existingTx) {
-        return {
-          success: true,
-          status: "credited",
-          credited: false,
-          skipped: true,
-          amount: settlement.settlementAmount,
-          errors: [],
-          settlement,
-          wallet: { ...walletData },
-        };
-      }
-
-      const currentBalance = Number(walletData.balance) || 0;
-      const newBalance = currentBalance + settlement.settlementAmount;
+      // Phase 1A: centralized network model — no visited-owner wallet credits.
+      // Settlement status still transitions to "credited" for audit/historical
+      // preservation; no wallet document is written.
       const now = new Date().toISOString();
-      const txEntry = {
-        type: "roaming_credit",
-        amount: settlement.settlementAmount,
-        date: now,
-        description: `Roaming settlement: ${settlement.sessionId} @ ${settlement.visitedHotspotId || settlement.visitedOwnerId}`,
-        referenceId: settlement.idempotencyKey,
-        settlementId: settlement.id,
-        entitlementId: settlement.entitlementId,
-        sessionId: settlement.sessionId,
-        visitedHotspotId: settlement.visitedHotspotId,
-      };
-
-      transaction.set(
-        walletRef,
-        {
-          ownerId: settlement.visitedOwnerId,
-          balance: newBalance,
-          transactions: [txEntry, ...(walletData.transactions || [])].slice(0, 100),
-        },
-        { merge: true }
-      );
-
       transaction.update(settlementRef, {
         status: "credited",
         creditedAt: now,
-        creditedTxId: settlement.idempotencyKey,
+        creditedTxId: null,
       });
-
-      const updatedWallet = {
-        ownerId: settlement.visitedOwnerId,
-        balance: newBalance,
-        transactions: [txEntry, ...(walletData.transactions || [])].slice(0, 100),
-      };
 
       return {
         success: true,
         status: "credited",
-        credited: true,
+        credited: false,
         skipped: false,
         amount: settlement.settlementAmount,
         errors: [],
         settlement: { ...settlement, status: "credited" },
-        wallet: updatedWallet,
+        wallet: null,
       };
     });
 

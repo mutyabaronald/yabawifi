@@ -3,6 +3,9 @@ const router = express.Router();
 const { db } = require("../firebase");
 const { v4: uuidv4 } = require("uuid");
 const registry = require("../services/roamingRegistryService");
+const { requireSuperAdmin } = require("../middleware/staffAuth");
+const { REGION_COLLECTION, RegionError } = require("../services/regionService");
+const AUDIT_COLLECTION = "audit_logs";
 
 function publicHotspot(d) {
   const h = d.data() || {};
@@ -266,4 +269,82 @@ router.get("/:hotspotId", async (req, res) => {
     res.status(500).json({ error: "Failed to fetch hotspot" });
   }
 });
+// POST /api/hotspots/:hotspotId/region
+// Staff-only (superadmin) additive region assignment.
+// Legacy hotspots without regionId remain untouched and fully functional.
+router.post(
+  "/:hotspotId/region",
+  requireSuperAdmin,
+  async (req, res) => {
+    try {
+      const { hotspotId } = req.params;
+      const { regionId } = req.body || {};
+
+      if (typeof regionId !== "string" || regionId.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "invalid_input", message: "regionId is required" });
+      }
+      const normalizedRegionId = regionId.trim();
+
+      const actor = req.staff?.viaSuperAdminJwt ? (req.staff.sub || "superadmin-jwt") : req.staff?.staffId;
+      const auditId = require("crypto").randomUUID();
+      const now = new Date().toISOString();
+
+      // Authoritative region existence + active status are checked INSIDE the
+      // transaction (no external pre-check / TOCTOU window). All reads precede
+      // writes. Assignment + audit commit atomically.
+      const result = await db.runTransaction(async (transaction) => {
+        // Reads first.
+        const hotspotRef = db.collection("hotspots").doc(hotspotId);
+        const hotspotSnap = await transaction.get(hotspotRef);
+        if (!hotspotSnap.exists) {
+          return { error: "not_found", message: "Hotspot not found" };
+        }
+        const regionRef = db.collection(REGION_COLLECTION).doc(normalizedRegionId);
+        const regionSnap = await transaction.get(regionRef);
+        if (!regionSnap.exists) {
+          return { error: "region_not_found", message: "Region not found" };
+        }
+        if (regionSnap.data().status !== "active") {
+          return { error: "region_inactive", message: "Region is not active" };
+        }
+
+        const hotspot = hotspotSnap.data() || {};
+        const oldRegionId = hotspot.regionId || null;
+
+        // Same-region reassignment: no write, no audit event.
+        if (oldRegionId === normalizedRegionId) {
+          return { success: true, noop: true, hotspotId, regionId: normalizedRegionId, oldRegionId };
+        }
+
+        // Writes after all reads.
+        const auditRef = db.collection(AUDIT_COLLECTION).doc(auditId);
+        transaction.set(hotspotRef, { regionId: normalizedRegionId, updatedAt: now }, { merge: true });
+        transaction.set(auditRef, {
+          action: "hotspot.region.assign",
+          actor: actor || null,
+          targetId: hotspotId,
+          detail: { oldRegionId, newRegionId: normalizedRegionId },
+          createdAt: now,
+        });
+        return { success: true, noop: false, hotspotId, regionId: normalizedRegionId, oldRegionId };
+      });
+
+      if (result.error) {
+        const status = result.error === "not_found" ? 404
+          : result.error === "region_not_found" ? 404
+          : result.error === "region_inactive" ? 403
+          : 400;
+        return res.status(status).json({ success: false, error: result.error, message: result.message });
+      }
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      if (err && err.name === "RegionError") {
+        return res.status(400).json({ success: false, error: err.code, message: err.message });
+      }
+      console.error("Hotspot region assign error:", err);
+      return res.status(500).json({ success: false, error: "internal_error", message: "Failed to assign region" });
+    }
+  }
+);
+
 module.exports = router;

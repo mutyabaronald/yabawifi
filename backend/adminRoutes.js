@@ -63,7 +63,7 @@ function verifySuperAdmin(req, res, next) {
     const authHeader = req.headers.authorization || "";
     const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
     if (!token) return res.status(401).json({ message: "Missing token" });
-    const payload = jwt.verify(token, JWT_SECRET);
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
     if (!payload || payload.role !== "superadmin") {
       return res.status(403).json({ message: "Unauthorized access" });
     }

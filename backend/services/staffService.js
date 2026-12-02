@@ -21,6 +21,7 @@ const crypto = require("crypto");
 const { db: defaultDb } = require("../firebase");
 const { hashPassword, verifyUserPassword, isBcryptHash } = require("./passwordService");
 const { hashToken } = require("../utils/authUtils");
+const { REGION_COLLECTION, REGION_STATUS } = require("./regionService");
 
 const STAFF_COLLECTION = "staff";
 const STAFF_SESSION_COLLECTION = "staff_sessions";
@@ -116,16 +117,10 @@ async function createStaff(input, deps = {}) {
   }
   validateRole(role);
   const regions = validateStringArray(regionIds, "regionIds");
-  const hotspots = validateStringArray(hotspotIds, "hotspotIds");
-
-  const emailSnap = await firestore
-    .collection(STAFF_COLLECTION)
-    .where("email", "==", normalizedEmail)
-    .limit(1)
-    .get();
-  if (!emailSnap.empty) {
-    throw new StaffError("staff account with this email already exists", "duplicate");
+  if (new Set(regions).size !== regions.length) {
+    throw new StaffError("regionIds must not contain duplicates", "invalid_input");
   }
+  const hotspots = validateStringArray(hotspotIds, "hotspotIds");
 
   const staffId = deps.staffId || crypto.randomUUID();
   const passwordHash = await hashPassword(password);
@@ -146,10 +141,30 @@ async function createStaff(input, deps = {}) {
     lastLoginAt: null,
   };
 
-  // Atomic: staff mutation + required audit record commit together.
-  // If the audit write fails, the transaction aborts and no staff is created.
+  // Atomic: duplicate-email check + region-assignment validation (reads) and
+  // staff mutation + required audit record (writes) commit together.
+  // All reads occur before any write, per Firestore transaction rules.
   const auditId = deps.auditId || crypto.randomUUID();
   await firestore.runTransaction(async (transaction) => {
+    // Reads first.
+    const emailQuery = await transaction.get(
+      firestore.collection(STAFF_COLLECTION).where("email", "==", normalizedEmail).limit(1)
+    );
+    if (!emailQuery.empty) {
+      throw new StaffError("staff account with this email already exists", "duplicate");
+    }
+    for (const regionId of regions) {
+      const regionSnap = await transaction.get(
+        firestore.collection(REGION_COLLECTION).doc(regionId)
+      );
+      if (!regionSnap.exists) {
+        throw new StaffError(`region not found: ${regionId}`, "invalid_region");
+      }
+      if (regionSnap.data().status !== REGION_STATUS.ACTIVE) {
+        throw new StaffError(`region not active: ${regionId}`, "inactive_region");
+      }
+    }
+    // Writes after all reads.
     const staffRef = firestore.collection(STAFF_COLLECTION).doc(staffId);
     const auditRef = firestore.collection(AUDIT_COLLECTION).doc(auditId);
     transaction.set(staffRef, record);
@@ -202,6 +217,9 @@ async function updateStaff(staffId, updates, deps = {}) {
   }
   if (updates.regionIds !== undefined) {
     patch.regionIds = validateStringArray(updates.regionIds, "regionIds");
+    if (new Set(patch.regionIds).size !== patch.regionIds.length) {
+      throw new StaffError("regionIds must not contain duplicates", "invalid_input");
+    }
   }
   if (updates.hotspotIds !== undefined) {
     patch.hotspotIds = validateStringArray(updates.hotspotIds, "hotspotIds");
@@ -215,8 +233,22 @@ async function updateStaff(staffId, updates, deps = {}) {
 
   const auditId = deps.auditId || crypto.randomUUID();
   const nowIso = new Date().toISOString();
-  // Atomic: staff patch + required audit record commit together.
+  // Atomic: region-assignment validation (reads) + staff patch + required audit
+  // record (writes) commit together. All reads precede writes.
   await firestore.runTransaction(async (transaction) => {
+    if (patch.regionIds !== undefined) {
+      for (const regionId of patch.regionIds) {
+        const regionSnap = await transaction.get(
+          firestore.collection(REGION_COLLECTION).doc(regionId)
+        );
+        if (!regionSnap.exists) {
+          throw new StaffError(`region not found: ${regionId}`, "invalid_region");
+        }
+        if (regionSnap.data().status !== REGION_STATUS.ACTIVE) {
+          throw new StaffError(`region not active: ${regionId}`, "inactive_region");
+        }
+      }
+    }
     const staffRef = firestore.collection(STAFF_COLLECTION).doc(staffId);
     const auditRef = firestore.collection(AUDIT_COLLECTION).doc(auditId);
     transaction.set(staffRef, { ...patch, updatedAt: nowIso }, { merge: true });

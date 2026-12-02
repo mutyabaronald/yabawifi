@@ -28,6 +28,7 @@ mockModule(require.resolve("../firebase.js"), firebaseMock);
 installInterceptor();
 
 const staffService = require("../services/staffService");
+const regionService = require("../services/regionService");
 const staffAuth = require("../middleware/staffAuth");
 
 // --- mock req/res helpers ---
@@ -51,14 +52,15 @@ async function main() {
   await describe("Staff login", async () => {
     await test("login success returns token + staff identity", async () => {
       resetDb();
+      const r = await regionService.createRegion({ name: "R1", code: "R1C", createdBy: "root" });
       await staffService.createStaff({
         name: "Alice", email: "alice@yaba.com", password: "password123",
-        role: "network_admin", regionIds: ["r1"], hotspotIds: ["h1"], createdBy: "root",
+        role: "network_admin", regionIds: [r.regionId], hotspotIds: ["h1"], createdBy: "root",
       });
       const result = await staffService.authenticateStaff("alice@yaba.com", "password123");
       assert(result.token && result.token.length > 20, "token issued");
       assert.strictEqual(result.staff.role, "network_admin");
-      assert.deepStrictEqual(result.staff.regionIds, ["r1"]);
+      assert.deepStrictEqual(result.staff.regionIds, [r.regionId]);
     });
 
     await test("login fails with wrong password", async () => {
@@ -90,15 +92,16 @@ async function main() {
   await describe("Session lifecycle", async () => {
     await test("valid session resolves identity", async () => {
       resetDb();
+      const r = await regionService.createRegion({ name: "R2", code: "R2C", createdBy: "root" });
       await staffService.createStaff({
         name: "Dan", email: "dan@yaba.com", password: "password123",
-        role: "regional_manager", regionIds: ["r2"], createdBy: "root",
+        role: "regional_manager", regionIds: [r.regionId], createdBy: "root",
       });
       const { token } = await staffService.authenticateStaff("dan@yaba.com", "password123");
       const id = await staffService.resolveStaffSession(token);
       assert(id, "identity resolved");
       assert.strictEqual(id.role, "regional_manager");
-      assert.deepStrictEqual(id.regionIds, ["r2"]);
+      assert.deepStrictEqual(id.regionIds, [r.regionId]);
     });
 
     await test("revoked session cannot authenticate", async () => {

@@ -14,6 +14,7 @@
 const jwt = require("jsonwebtoken");
 const { getProductionSecret } = require("../services/passwordService");
 const { resolveStaffSession } = require("../services/staffService");
+const { validateActiveRegion, RegionError } = require("../services/regionService");
 const { extractBearer } = require("../utils/authUtils");
 
 const SUPERADMIN_JWT_SECRET = getProductionSecret(
@@ -140,6 +141,53 @@ async function requireSuperAdmin(req, res, next) {
   }
 }
 
+/**
+ * Require network_admin authority (distinct from superadmin).
+ * network_admin may manage network operations but NOT region administration.
+ */
+function requireNetworkAdmin(req, res, next) {
+  if (!req.staff || !req.staff.role) return unauthorized(res, "Authentication required");
+  if (req.staff.role !== "network_admin") return forbidden(res, "Network admin authority required");
+  return next();
+}
+
+/**
+ * Require that the target region exists and is active.
+ * Resolves the region from Firestore (never trusts client-supplied status).
+ * superadmin bypasses the staff-scope check but the region must still exist
+ * and be active. Fails closed on missing/inactive region.
+ */
+async function requireActiveRegion(req, res, next) {
+  try {
+    if (!req.staff || !req.staff.role) return unauthorized(res, "Authentication required");
+
+    const requested = req.params.regionId || req.body.regionId || req.query.regionId;
+    if (!requested) return forbidden(res, "regionId required");
+
+    // Scope check first (superadmin bypasses).
+    if (req.staff.role !== "superadmin") {
+      const assigned = req.staff.regionIds || [];
+      if (!assigned.includes(WILDCARD) && !assigned.includes(requested)) {
+        return forbidden(res, "Region not in assigned scope");
+      }
+    }
+
+    // Live region existence + active status.
+    try {
+      await validateActiveRegion(requested);
+    } catch (err) {
+      if (err instanceof RegionError) {
+        const status = err.code === "not_found" ? 404 : 403;
+        return res.status(status).json({ success: false, error: err.code, message: err.message });
+      }
+      throw err;
+    }
+    return next();
+  } catch (err) {
+    return res.status(500).json({ success: false, error: "internal_error", message: "Authorization failed" });
+  }
+}
+
 module.exports = {
   WILDCARD,
   authenticateStaff,
@@ -147,4 +195,6 @@ module.exports = {
   requireRegionScope,
   requireHotspotScope,
   requireSuperAdmin,
+  requireNetworkAdmin,
+  requireActiveRegion,
 };

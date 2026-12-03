@@ -5,7 +5,47 @@ const { v4: uuidv4 } = require("uuid");
 const registry = require("../services/roamingRegistryService");
 const { requireSuperAdmin } = require("../middleware/staffAuth");
 const { REGION_COLLECTION, RegionError } = require("../services/regionService");
+const { NETWORK_OWNER_REF } = require("../services/networkIdentity");
 const AUDIT_COLLECTION = "audit_logs";
+const DEVICES_COLLECTION = "devices";
+const OWNER_SESSIONS_COLLECTION = "owner_sessions";
+
+/**
+ * Authorize the legacy hotspot creation path.
+ * Accepts EITHER a valid superadmin staff identity OR an owner session whose
+ * ownerId matches the requested ownerId. Never trusts a client-supplied role.
+ * Returns { role, ownerId } or null.
+ */
+async function authorizeLegacyCreate(req, requestedOwnerId) {
+  const authHeader = req.headers.authorization || "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) return null;
+
+  // Superadmin (JWT or staff session) — full authority.
+  try {
+    const { verifySuperAdminIdentity } = require("../middleware/staffAuth");
+    const identity = await verifySuperAdminIdentity(token);
+    if (identity) return { role: "superadmin", ownerId: requestedOwnerId };
+  } catch {
+    // fall through
+  }
+
+  // Owner session matching the requested ownerId.
+  try {
+    const sessionSnap = await db.collection(OWNER_SESSIONS_COLLECTION).doc(token).get();
+    if (sessionSnap.exists) {
+      const session = sessionSnap.data() || {};
+      const expiresAtMs = session.expiresAt ? new Date(session.expiresAt).getTime() : NaN;
+      const notExpired = Number.isFinite(expiresAtMs) && expiresAtMs > Date.now();
+      if (notExpired && requestedOwnerId && String(session.ownerId) === String(requestedOwnerId)) {
+        return { role: "owner", ownerId: requestedOwnerId };
+      }
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
 
 function publicHotspot(d) {
   const h = d.data() || {};
@@ -73,6 +113,23 @@ router.post("/create", async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: "Missing required fields." });
+    }
+
+    // Legacy path is no longer unauthenticated: require superadmin OR an owner
+    // session matching the requested ownerId. Client-supplied role is ignored.
+    const auth = await authorizeLegacyCreate(req, ownerId);
+    if (!auth) {
+      return res
+        .status(401)
+        .json({ success: false, message: "Authentication or ownership required." });
+    }
+
+    // The reserved central identity must only be created via /api/hotspots/register.
+    if (String(ownerId) === NETWORK_OWNER_REF) {
+      return res.status(403).json({
+        success: false,
+        message: "Central network hotspots must be created via /api/hotspots/register.",
+      });
     }
 
     // A hotspot may only be bound to a device owned by the SAME owner. Without
@@ -269,6 +326,111 @@ router.get("/:hotspotId", async (req, res) => {
     res.status(500).json({ error: "Failed to fetch hotspot" });
   }
 });
+// POST /api/hotspots/register
+// Secure central registration. Superadmin-only. Server-derived central identity.
+// New hotspots start pending (approval + technical), never online.
+router.post("/register", requireSuperAdmin, async (req, res) => {
+  try {
+    const {
+      hotspotName,
+      address,
+      routerType,
+      latitude,
+      longitude,
+      regionId,
+      deviceId,
+    } = req.body || {};
+
+    if (!hotspotName || !address || !routerType) {
+      return res.status(400).json({ success: false, error: "invalid_input", message: "hotspotName, address and routerType are required" });
+    }
+    if (typeof regionId !== "string" || regionId.trim().length === 0) {
+      return res.status(400).json({ success: false, error: "invalid_input", message: "regionId is required" });
+    }
+    const normalizedRegionId = regionId.trim();
+
+    const actor = req.staff?.viaSuperAdminJwt ? (req.staff.sub || "superadmin-jwt") : req.staff?.staffId;
+    const auditId = require("crypto").randomUUID();
+    const now = new Date().toISOString();
+    const integrationKey = uuidv4();
+
+    const result = await db.runTransaction(async (transaction) => {
+      // Reads first.
+      const regionRef = db.collection(REGION_COLLECTION).doc(normalizedRegionId);
+      const regionSnap = await transaction.get(regionRef);
+      if (!regionSnap.exists) {
+        return { error: "region_not_found", message: "Region not found" };
+      }
+      if (regionSnap.data().status !== "active") {
+        return { error: "region_inactive", message: "Region is not active" };
+      }
+
+      let resolvedDeviceId = null;
+      if (deviceId !== undefined && deviceId !== null && deviceId !== "") {
+        const deviceRef = db.collection(DEVICES_COLLECTION).doc(String(deviceId));
+        const deviceSnap = await transaction.get(deviceRef);
+        if (!deviceSnap.exists) {
+          return { error: "device_not_found", message: "Device not found" };
+        }
+        if (String(deviceSnap.data().ownerId) !== NETWORK_OWNER_REF) {
+          return { error: "device_owner_mismatch", message: "Device does not belong to the central network" };
+        }
+        resolvedDeviceId = deviceSnap.id;
+      }
+
+      // Writes after all reads.
+      const hotspotRef = db.collection("hotspots").doc();
+      const auditRef = db.collection(AUDIT_COLLECTION).doc(auditId);
+      transaction.set(hotspotRef, {
+        ownerId: NETWORK_OWNER_REF,
+        networkOwnerRef: NETWORK_OWNER_REF,
+        regionId: normalizedRegionId,
+        hotspotName,
+        address,
+        ssid: req.body.ssid || null,
+        routerType,
+        latitude: typeof latitude === "number" ? latitude : null,
+        longitude: typeof longitude === "number" ? longitude : null,
+        status: "pending",
+        approvalStatus: "pending",
+        integrationKey,
+        deviceId: resolvedDeviceId,
+        submittedBy: actor || null,
+        submittedAt: now,
+        createdAt: now,
+        updatedAt: now,
+        loyalty_program_enabled: true,
+        reviewsEnabled: false,
+      });
+      transaction.set(auditRef, {
+        action: "hotspot.register",
+        actor: actor || null,
+        targetId: hotspotRef.id,
+        detail: { regionId: normalizedRegionId, approvalStatus: "pending" },
+        createdAt: now,
+      });
+      return { success: true, id: hotspotRef.id, regionId: normalizedRegionId, approvalStatus: "pending", status: "pending" };
+    });
+
+    if (result.error) {
+      const status = result.error === "region_not_found" ? 404
+        : result.error === "region_inactive" ? 403
+        : result.error === "device_not_found" ? 404
+        : result.error === "device_owner_mismatch" ? 403
+        : 400;
+      return res.status(status).json({ success: false, error: result.error, message: result.message });
+    }
+    const captivePortalUrl = `${process.env.PORTAL_BASE_URL || "http://localhost:5173"}/?hotspotId=${result.id}`;
+    return res.status(201).json({ success: true, ...result, captivePortalUrl });
+  } catch (err) {
+    if (err && err.name === "RegionError") {
+      return res.status(400).json({ success: false, error: err.code, message: err.message });
+    }
+    console.error("Hotspot register error:", err);
+    return res.status(500).json({ success: false, error: "internal_error", message: "Failed to register hotspot" });
+  }
+});
+
 // POST /api/hotspots/:hotspotId/region
 // Staff-only (superadmin) additive region assignment.
 // Legacy hotspots without regionId remain untouched and fully functional.

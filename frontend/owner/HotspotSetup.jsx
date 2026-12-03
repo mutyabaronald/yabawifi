@@ -86,6 +86,8 @@ export default function HotspotSetup() {
         ownerId,
         latitude: typeof coords.latitude === 'number' ? coords.latitude : null,
         longitude: typeof coords.longitude === 'number' ? coords.longitude : null,
+      }, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("ownerToken") || ""}` },
       });
       setSuccess("Hotspot registered successfully.");
       setPortalUrl(res.data?.captivePortalUrl || "");

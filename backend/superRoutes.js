@@ -4,6 +4,7 @@ const router = express.Router();
 const { db } = require("./firebase");
 const jwt = require("jsonwebtoken");
 const { getProductionSecret } = require("./services/passwordService");
+const { NETWORK_OWNER_REF } = require("./services/networkIdentity");
 
 const JWT_SECRET = getProductionSecret(
   "SUPERADMIN_JWT_SECRET",
@@ -397,6 +398,9 @@ router.post("/api/super/sites/:ownerId", verifySuperAdmin, async (req, res) => {
     const { ownerId } = req.params;
     const { hotspotName, address, ssid, routerType, latitude, longitude } = req.body || {};
     if (!hotspotName || !address) return res.status(400).json({ message: "hotspotName and address required" });
+    if (String(ownerId) === NETWORK_OWNER_REF) {
+      return res.status(403).json({ message: "Central network hotspots must be created via /api/hotspots/register." });
+    }
     const doc = await db.collection("hotspots").add({
       ownerId,
       hotspotName,

@@ -106,34 +106,41 @@ function requireHotspotScope(req, res, next) {
  *   - a staff session whose live role is "superadmin".
  * Preserves existing superadmin login without modification.
  */
+async function verifySuperAdminIdentity(token) {
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, SUPERADMIN_JWT_SECRET, { algorithms: ["HS256"] });
+    if (payload && payload.role === "superadmin") {
+      return {
+        staffId: null,
+        role: "superadmin",
+        regionIds: [WILDCARD],
+        hotspotIds: [WILDCARD],
+        sessionId: null,
+        viaSuperAdminJwt: true,
+        sub: payload.sub || null,
+      };
+    }
+  } catch {
+    // Not a superadmin JWT — fall through to staff session check.
+  }
+  const identity = await resolveStaffSession(token);
+  if (identity && identity.role === "superadmin") return identity;
+  return null;
+}
+
 async function requireSuperAdmin(req, res, next) {
   try {
     const token = extractBearer(req);
     if (!token) return unauthorized(res, "Authentication required");
 
-    // Try existing superadmin JWT first.
-    try {
-      const payload = jwt.verify(token, SUPERADMIN_JWT_SECRET, { algorithms: ["HS256"] });
-      if (payload && payload.role === "superadmin") {
-        req.staff = {
-          staffId: null,
-          role: "superadmin",
-          regionIds: [WILDCARD],
-          hotspotIds: [WILDCARD],
-          sessionId: null,
-          viaSuperAdminJwt: true,
-          sub: payload.sub || null,
-        };
-        return next();
-      }
-    } catch {
-      // Not a superadmin JWT — fall through to staff session check.
+    const identity = await verifySuperAdminIdentity(token);
+    if (!identity) {
+      // Distinguish no-identity (401) from non-superadmin staff (403).
+      const staffIdentity = await resolveStaffSession(token);
+      if (!staffIdentity) return unauthorized(res, "Invalid or expired session");
+      return forbidden(res, "Superadmin authority required");
     }
-
-    const identity = await resolveStaffSession(token);
-    if (!identity) return unauthorized(res, "Invalid or expired session");
-    if (identity.role !== "superadmin") return forbidden(res, "Superadmin authority required");
-
     req.staff = identity;
     return next();
   } catch (err) {
@@ -195,6 +202,7 @@ module.exports = {
   requireRegionScope,
   requireHotspotScope,
   requireSuperAdmin,
+  verifySuperAdminIdentity,
   requireNetworkAdmin,
   requireActiveRegion,
 };

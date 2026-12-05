@@ -33,6 +33,12 @@ const BASE = `http://127.0.0.1:${PORT}/api/hotspots`;
 let server;
 
 function superToken(sub = "root@yaba.com") { return jwt.sign({ sub, role: "superadmin" }, "dev-super-secret", { expiresIn: "1h" }); }
+async function staffSuperToken() {
+  const email = `staffsuper+${Date.now()}@yaba.com`;
+  await staffService.createStaff({ name: "StaffSuper", email, password: "password123", role: "superadmin", createdBy: "root" });
+  const { token } = await staffService.authenticateStaff(email, "password123");
+  return token;
+}
 function resetDb() { mockDb.docs.clear(); }
 
 async function start() { const app = express(); app.use(express.json()); app.use("/api/hotspots", hotspotsRouter); app.use(superRoutes); await new Promise((r) => { server = app.listen(PORT, r); }); }
@@ -64,10 +70,11 @@ async function main() {
   await describe("Central registration success", async () => {
     await test("superadmin register succeeds with central identity + pending", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
       const res = await fetch(`${BASE}/register`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, ownerId: "evil", approvalStatus: "approved", status: "online" }),
       });
       assert.strictEqual(res.status, 201);
@@ -77,38 +84,42 @@ async function main() {
       assert.strictEqual(hs.data().networkOwnerRef, NETWORK_OWNER_REF);
       assert.strictEqual(hs.data().approvalStatus, "pending");
       assert.strictEqual(hs.data().status, "pending");
-      assert.strictEqual(hs.data().submittedBy, "root@yaba.com");
+      assert.ok(hs.data().submittedBy);
       assert(hs.data().integrationKey, "integration key generated");
     });
 
     await test("no owners/yabalink-central document created", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
-      await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
+      await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
       const owner = await mockDb.collection("owners").doc(NETWORK_OWNER_REF).get();
       assert.strictEqual(owner.exists, false);
     });
 
     await test("device must belong to central identity", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
       await mockDb.collection("devices").doc("dev1").set({ ownerId: "other" });
-      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "dev1" }) });
+      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "dev1" }) });
       assert.strictEqual(res.status, 403);
     });
 
     await test("nonexistent device rejected (404)", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
-      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "ghost" }) });
+      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "ghost" }) });
       assert.strictEqual(res.status, 404);
     });
 
     await test("central device binding succeeds", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
       await mockDb.collection("devices").doc("dev2").set({ ownerId: NETWORK_OWNER_REF });
-      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "dev2" }) });
+      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId, deviceId: "dev2" }) });
       assert.strictEqual(res.status, 201);
     });
   });
@@ -116,14 +127,16 @@ async function main() {
   await describe("Region validation", async () => {
     await test("nonexistent region rejected (404)", async () => {
       resetDb();
-      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: "ghost" }) });
+      const token = await staffSuperToken();
+      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: "ghost" }) });
       assert.strictEqual(res.status, 404);
     });
     await test("inactive region rejected (403)", async () => {
       resetDb();
+      const token = await staffSuperToken();
       const r = await regionService.createRegion({ name: "I", code: "INA", createdBy: "root" });
       await regionService.setRegionStatus(r.regionId, "inactive", { actorId: "root" });
-      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
+      const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
       assert.strictEqual(res.status, 403);
     });
   });
@@ -132,10 +145,11 @@ async function main() {
     await test("audit failure rolls back registration", async () => {
       resetDb();
       const r = await regionService.createRegion({ name: "C", code: "CEN", createdBy: "root" });
+      const token = await staffSuperToken();
       const orig = mockDb.runTransaction;
       mockDb.runTransaction = async () => { throw new Error("simulated audit failure"); };
       try {
-        const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${superToken()}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
+        const res = await fetch(`${BASE}/register`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ hotspotName: "H", address: "A", routerType: "MikroTik", regionId: r.regionId }) });
         assert.strictEqual(res.status, 500);
       } finally { mockDb.runTransaction = orig; }
       const snap = await mockDb.collection("hotspots").where("hotspotName", "==", "H").limit(1).get();

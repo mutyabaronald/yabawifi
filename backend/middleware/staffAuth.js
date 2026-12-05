@@ -195,6 +195,36 @@ async function requireActiveRegion(req, res, next) {
   }
 }
 
+/**
+ * Require superadmin authority via a staff session ONLY.
+ * Rejects JWT-only Super Admin authentication.
+ * Used by central hotspot approval and registration.
+ */
+async function requireStaffSessionSuperAdmin(req, res, next) {
+  try {
+    const token = extractBearer(req);
+    if (!token) return unauthorized(res, "Authentication required");
+
+    // Reject JWT-only superadmin tokens explicitly.
+    try {
+      const payload = jwt.verify(token, SUPERADMIN_JWT_SECRET, { algorithms: ["HS256"] });
+      if (payload && payload.role === "superadmin") {
+        return forbidden(res, "Staff session required");
+      }
+    } catch {
+      // Not a JWT; continue to staff session resolution.
+    }
+
+    const identity = await resolveStaffSession(token);
+    if (!identity) return unauthorized(res, "Invalid or expired session");
+    if (identity.role !== "superadmin") return forbidden(res, "Superadmin authority required");
+    req.staff = identity;
+    return next();
+  } catch (err) {
+    return res.status(500).json({ success: false, error: "internal_error", message: "Authorization failed" });
+  }
+}
+
 module.exports = {
   WILDCARD,
   authenticateStaff,
@@ -203,6 +233,7 @@ module.exports = {
   requireHotspotScope,
   requireSuperAdmin,
   verifySuperAdminIdentity,
+  requireStaffSessionSuperAdmin,
   requireNetworkAdmin,
   requireActiveRegion,
 };

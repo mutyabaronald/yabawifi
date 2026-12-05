@@ -3,7 +3,7 @@ const router = express.Router();
 const { db } = require("../firebase");
 const { v4: uuidv4 } = require("uuid");
 const registry = require("../services/roamingRegistryService");
-const { requireSuperAdmin } = require("../middleware/staffAuth");
+const { requireSuperAdmin, requireStaffSessionSuperAdmin } = require("../middleware/staffAuth");
 const { REGION_COLLECTION, RegionError } = require("../services/regionService");
 const { NETWORK_OWNER_REF } = require("../services/networkIdentity");
 const AUDIT_COLLECTION = "audit_logs";
@@ -329,7 +329,7 @@ router.get("/:hotspotId", async (req, res) => {
 // POST /api/hotspots/register
 // Secure central registration. Superadmin-only. Server-derived central identity.
 // New hotspots start pending (approval + technical), never online.
-router.post("/register", requireSuperAdmin, async (req, res) => {
+router.post("/register", requireStaffSessionSuperAdmin, async (req, res) => {
   try {
     const {
       hotspotName,
@@ -447,7 +447,7 @@ router.post(
       }
       const normalizedRegionId = regionId.trim();
 
-      const actor = req.staff?.viaSuperAdminJwt ? (req.staff.sub || "superadmin-jwt") : req.staff?.staffId;
+    const actor = req.staff?.staffId || req.staff?.sub || null;
       const auditId = require("crypto").randomUUID();
       const now = new Date().toISOString();
 

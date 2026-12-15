@@ -255,6 +255,24 @@ router.delete("/:packageId", authenticateOwner, async (req, res) => {
   }
 });
 
+router.get("/loyalty-rewards/:hotspotId", async (req, res) => {
+  try {
+    const { hotspotId } = req.params;
+    const hotspotDoc = await db.collection("hotspots").doc(hotspotId).get();
+    if (!hotspotDoc.exists) return res.status(404).json({ error: "Hotspot not found" });
+    const ownerId = hotspotDoc.data().ownerId;
+    const rewardsSnap = await db.collection("packages").where("ownerId", "==", ownerId).where("type", "==", "loyalty_reward").where("status", "==", "launched").get();
+    const loyaltyRewards = rewardsSnap.docs.map(doc => {
+      const d = doc.data();
+      return { id: doc.id, name: d.name, price: d.price, pointsRequired: d.pointsRequired, rewardType: d.rewardType, rewardValue: d.rewardValue, rewardDescription: d.rewardDescription, timeLimitMinutes: d.timeLimitMinutes, dataLimitMB: d.dataLimitMB };
+    });
+    res.json(loyaltyRewards);
+  } catch (error) {
+    console.error("Error fetching loyalty rewards:", error);
+    res.status(500).json({ error: "Failed to fetch loyalty rewards" });
+  }
+});
+
 // Public customer price lookup via publicOwnerId — MUST be before /:ownerId/:hotspotId
 router.get('/public/price', async (req, res) => {
   try {
@@ -289,24 +307,6 @@ router.get('/public/price', async (req, res) => {
   } catch (e) {
     console.error('Public price error:', e);
     res.status(500).json({ error: "Failed to compute price" });
-  }
-});
-
-router.get("/loyalty-rewards/:hotspotId", async (req, res) => {
-  try {
-    const { hotspotId } = req.params;
-    const hotspotDoc = await db.collection("hotspots").doc(hotspotId).get();
-    if (!hotspotDoc.exists) return res.status(404).json({ error: "Hotspot not found" });
-    const ownerId = hotspotDoc.data().ownerId;
-    const rewardsSnap = await db.collection("packages").where("ownerId", "==", ownerId).where("type", "==", "loyalty_reward").where("status", "==", "launched").get();
-    const loyaltyRewards = rewardsSnap.docs.map(doc => {
-      const d = doc.data();
-      return { id: doc.id, name: d.name, price: d.price, pointsRequired: d.pointsRequired, rewardType: d.rewardType, rewardValue: d.rewardValue, rewardDescription: d.rewardDescription, timeLimitMinutes: d.timeLimitMinutes, dataLimitMB: d.dataLimitMB };
-    });
-    res.json(loyaltyRewards);
-  } catch (error) {
-    console.error("Error fetching loyalty rewards:", error);
-    res.status(500).json({ error: "Failed to fetch loyalty rewards" });
   }
 });
 

@@ -26,10 +26,11 @@ export default function OwnerPackages() {
   const [speedUnit, setSpeedUnit] = useState("Mbps");
 
   const ownerId = localStorage.getItem("ownerId");
+  const ownerToken = localStorage.getItem("ownerToken");
 
   useEffect(() => {
-    if (ownerId) fetchHotspots();
-  }, [ownerId]);
+    if (ownerId && ownerToken) fetchHotspots();
+  }, [ownerId, ownerToken]);
 
   useEffect(() => {
     if (selectedHotspot) fetchPackages(selectedHotspot);
@@ -37,20 +38,22 @@ export default function OwnerPackages() {
 
   const fetchHotspots = async () => {
     try {
-      const res = await axios.get(`http://localhost:5000/api/hotspots/owner/${ownerId}`);
+      const res = await axios.get(`/api/hotspots/owner/${ownerId}`, { headers: { Authorization: `Bearer ${ownerToken}` } });
       setHotspots(res.data.hotspots || []);
       if (res.data.hotspots?.length) setSelectedHotspot(res.data.hotspots[0].id);
     } catch (err) {
-      setMessage("Failed to load hotspots");
+      if (err.response?.status === 401 || err.response?.status === 403) setMessage("Authentication required. Please log in again.");
+      else setMessage("Failed to load hotspots");
     }
   };
 
   const fetchPackages = async (hotspotId) => {
     try {
-      const res = await axios.get(`http://localhost:5000/api/packages?hotspotId=${hotspotId}`);
+      const res = await axios.get(`/api/packages?hotspotId=${hotspotId}`, { headers: { Authorization: `Bearer ${ownerToken}` } });
       setPackages(res.data.packages || []);
     } catch (err) {
-      setMessage("Failed to load packages");
+      if (err.response?.status === 401 || err.response?.status === 403) setMessage("Authentication required. Please log in again.");
+      else setMessage("Failed to load packages");
     }
   };
 
@@ -112,14 +115,15 @@ export default function OwnerPackages() {
     };
     console.log("Submitting package:", reqBody);
     try {
-      await axios.post("http://localhost:5000/api/packages/save", reqBody);
+      await axios.post("/api/packages/save", reqBody, { headers: { Authorization: `Bearer ${ownerToken}` } });
       setShowModal(false);
       setForm(defaultForm);
       setEditingId(null);
       setMessage("Package saved successfully.");
       fetchPackages(selectedHotspot);
     } catch (err) {
-      setMessage(err.response?.data?.message || "Failed to save package.");
+      if (err.response?.status === 401 || err.response?.status === 403) setMessage("Authentication required. Please log in again.");
+      else setMessage(err.response?.data?.message || "Failed to save package.");
     } finally {
       setLoading(false);
     }
@@ -127,11 +131,12 @@ export default function OwnerPackages() {
 
   const handlePause = async (pkgId) => {
     try {
-      await axios.post("http://localhost:5000/api/packages/save", { id: pkgId, status: "paused" });
+      await axios.post("/api/packages/save", { id: pkgId, status: "paused" }, { headers: { Authorization: `Bearer ${ownerToken}` } });
       setMessage("Package paused.");
       fetchPackages(selectedHotspot);
     } catch (err) {
-      setMessage("Failed to pause package.");
+      if (err.response?.status === 401 || err.response?.status === 403) setMessage("Authentication required. Please log in again.");
+      else setMessage("Failed to pause package.");
     }
   };
 

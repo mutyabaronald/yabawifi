@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import axios from "axios";
-import { db } from "./firebase";
-import { collection, getDocs, query, where } from "firebase/firestore";
 import ReviewPopup from './components/ReviewPopup';
 import { formatUGX } from "./components/currency";
 import { useTheme } from "./contexts/ThemeContext";
@@ -35,6 +33,8 @@ export default function Packages() {
   const [reviewData, setReviewData] = useState(null);
 
   const location = useLocation();
+  const params = useParams();
+  const publicOwnerId = params.publicOwnerId || "";
   const [routerId, setRouterId] = useState("");
 
   // Pull ownerId from URL if present
@@ -100,18 +100,8 @@ export default function Packages() {
           }
         }
 
-        // Final fallback: resolve by logged-in phone
-        const phone = localStorage.getItem("phone");
-        if (phone) {
-          try {
-            const q = query(collection(db, "owners"), where("ownerPhone", "==", phone));
-            const snapshot = await getDocs(q);
-            if (!snapshot.empty) {
-              setOwnerId(snapshot.docs[0].id);
-            }
-          } catch (e) {
-            console.error("Owner resolution failed:", e);
-          }
+        if (!publicOwnerId) {
+          setError("Could not detect WiFi owner. Please check your connection or contact support.");
         }
 
         setError("Could not detect WiFi owner. Please check your connection or contact support.");
@@ -133,16 +123,19 @@ export default function Packages() {
 
       try {
         setLoading(true);
-        const res = await fetch(`/api/packages?ownerId=${encodeURIComponent(ownerId)}&status=launched`);
+        const url = publicOwnerId
+          ? `/api/packages?publicOwnerId=${encodeURIComponent(publicOwnerId)}&status=launched`
+          : `/api/packages?ownerId=${encodeURIComponent(ownerId)}&status=launched`;
+        const res = await fetch(url);
         if (res.ok) {
           const packagesData = await res.json();
           // Filter only WiFi packages (not loyalty rewards)
           const wifiPackages = packagesData.filter(pkg => pkg.type === "wifi_package");
           // Try to fetch hotspot-scoped discounts if routerId is available
-          if (routerId) {
+          if (routerId && publicOwnerId) {
             const enriched = await Promise.all(wifiPackages.map(async (pkg) => {
               try {
-                const priceRes = await fetch(`/api/packages/${encodeURIComponent(ownerId)}/${encodeURIComponent(routerId)}/${encodeURIComponent(pkg.id)}/price`);
+                const priceRes = await fetch(`/api/packages/public/price?publicOwnerId=${encodeURIComponent(publicOwnerId)}&hotspotId=${encodeURIComponent(routerId)}&packageId=${encodeURIComponent(pkg.id)}`);
                 if (priceRes.ok) {
                   const p = await priceRes.json();
                   return { ...pkg, basePrice: p.basePrice, finalPrice: p.finalPrice, discount: p.discount };
@@ -343,6 +336,7 @@ export default function Packages() {
         ownerId,
         packageName: selectedPackage.packageName || selectedPackage.name,
         packagePrice: selectedPackage.price,
+        roamingEligible: selectedPackage.roamingEligible === true,
         phone: localStorage.getItem('phone') || ''
       };
       const res = await fetch(`/api/vouchers/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -443,17 +437,38 @@ export default function Packages() {
             )}
             
             <h3 style={styles.packageName}>{pkg.packageName || pkg.name}</h3>
-            {pkg.discount?.active && pkg.finalPrice < (pkg.basePrice || pkg.price) ? (
-              <div style={styles.packagePrice}>
-                <span style={{ textDecoration: 'line-through', color: '#6b7280', marginRight: 8 }}>
-                  {(pkg.basePrice || pkg.price).toLocaleString()} UGX
-                </span>
-                <span style={{ color: '#059669', fontWeight: 'bold' }}>
-                  {pkg.finalPrice.toLocaleString()} UGX
-                </span>
+            
+            {/* Roaming-enabled packages show service fee breakdown */}
+            {pkg.roamingEligible && pkg.serviceFee !== undefined && pkg.customerTotal !== undefined ? (
+              <div style={styles.roamingPriceBreakdown}>
+                <div style={styles.priceRow}>
+                  <span style={styles.priceLabel}>Package Price:</span>
+                  <span style={styles.priceValue}>{formatUGX(pkg.packagePrice || pkg.price)}</span>
+                </div>
+                <div style={styles.priceRow}>
+                  <span style={styles.priceLabel}>YabaLink Service Fee (5%):</span>
+                  <span style={styles.priceValue}>{formatUGX(pkg.serviceFee)}</span>
+                </div>
+                <div style={styles.priceRowTotal}>
+                  <span style={styles.priceLabel}>Total Payable:</span>
+                  <span style={styles.priceValueTotal}>{formatUGX(pkg.customerTotal)}</span>
+                </div>
               </div>
             ) : (
-              <div style={styles.packagePrice}>{(pkg.basePrice || pkg.price).toLocaleString()} UGX</div>
+              <div style={styles.packagePrice}>
+                {pkg.discount?.active && pkg.finalPrice < (pkg.basePrice || pkg.price) ? (
+                  <>
+                    <span style={{ textDecoration: 'line-through', color: '#6b7280', marginRight: 8 }}>
+                      {(pkg.basePrice || pkg.price).toLocaleString()} UGX
+                    </span>
+                    <span style={{ color: '#059669', fontWeight: 'bold' }}>
+                      {pkg.finalPrice.toLocaleString()} UGX
+                    </span>
+                  </>
+                ) : (
+                  (pkg.basePrice || pkg.price).toLocaleString() + ' UGX'
+                )}
+              </div>
             )}
             <div style={styles.packageDuration}>
               {pkg.timeLimitMinutes >= 1440 ? `${Math.floor(pkg.timeLimitMinutes / 1440)} Days` : 
@@ -610,12 +625,30 @@ export default function Packages() {
                   +{selectedPackage.loyaltyPointsPerPackage || Math.floor(selectedPackage.price / 100)}
                 </span>
               </div>
+              {/* Roaming-enabled packages show service fee breakdown in modal */}
+            {selectedPackage && selectedPackage.roamingEligible && selectedPackage.serviceFee !== undefined && selectedPackage.customerTotal !== undefined ? (
+              <div style={styles.roamingPriceBreakdown}>
+                <div style={styles.priceRow}>
+                  <span style={styles.detailLabel}>Package Price:</span>
+                  <span style={styles.detailValue}>{formatUGX(selectedPackage.packagePrice || selectedPackage.price)}</span>
+                </div>
+                <div style={styles.priceRow}>
+                  <span style={styles.detailLabel}>YabaLink Service Fee (5%):</span>
+                  <span style={styles.detailValue}>{formatUGX(selectedPackage.serviceFee)}</span>
+                </div>
+                <div style={styles.priceRowTotal}>
+                  <span style={styles.totalLabel}>Total Payable:</span>
+                  <span style={styles.totalValue}>{formatUGX(selectedPackage.customerTotal)}</span>
+                </div>
+              </div>
+            ) : (
               <div style={styles.totalRow}>
                 <span style={styles.totalLabel}>Total:</span>
                 <span style={styles.totalValue}>
-                  {discountedPrice !== null ? `${discountedPrice.toLocaleString()} UGX` : `${selectedPackage.price.toLocaleString()} UGX`}
+                  {discountedPrice !== null ? `${discountedPrice.toLocaleString()} UGX` : `${(selectedPackage.price || selectedPackage.finalPrice || 0).toLocaleString()} UGX`}
                 </span>
               </div>
+            )}
             </div>
 
             <div style={{ marginBottom: '16px' }}>
@@ -1119,5 +1152,41 @@ const styles = {
     cursor: 'pointer',
     fontSize: '14px',
     fontWeight: '500',
+  },
+  roamingPriceBreakdown: {
+    backgroundColor: '#f0f9ff',
+    border: '1px solid #bae6fd',
+    borderRadius: '8px',
+    padding: '12px',
+    marginBottom: '16px',
+  },
+  priceRow: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: '4px 0',
+    fontSize: '14px',
+  },
+  priceLabel: {
+    color: '#0369a1',
+    fontWeight: '500',
+  },
+  priceValue: {
+    color: '#0369a1',
+    fontWeight: '600',
+  },
+  priceRowTotal: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: '8px',
+    marginTop: '8px',
+    borderTop: '1px solid #bae6fd',
+    fontSize: '16px',
+  },
+  priceValueTotal: {
+    color: '#0c4a6e',
+    fontWeight: 'bold',
+    fontSize: '18px',
   },
 };

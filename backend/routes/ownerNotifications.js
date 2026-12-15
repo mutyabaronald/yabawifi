@@ -1,11 +1,11 @@
 const express = require("express");
 const router = express.Router();
 const { db } = require("../firebase");
+const { authenticateOwner } = require("../middleware/authOwner");
 
-router.get("/notifications", async (req, res) => {
+router.get("/notifications", authenticateOwner, async (req, res) => {
   try {
-    const { ownerId } = req.query;
-    if (!ownerId) return res.status(400).json({ notifications: [] });
+    const ownerId = req.owner.ownerId;
     const notifications = [];
     // 1. Low balance (if owner.balance < 10,000)
     const ownerDoc = await db.collection("owners").doc(ownerId).get();

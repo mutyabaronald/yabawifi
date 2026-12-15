@@ -358,22 +358,6 @@ function createStaticTestSecretResolver(entries = {}) {
   };
 }
 
-function createDisabledProductionSecretResolver(options = {}) {
-  const reason =
-    options.reason || "production_secret_backend_not_configured";
-  return {
-    mode: ROUTER_OS_SECRET_RESOLVER_MODES.DISABLED_PRODUCTION,
-    isProduction: true,
-    async resolveSecret(args = {}) {
-      const { secretReference } = requireScopedResolution(args);
-      throw secretUnavailable(secretReference, reason);
-    },
-    listReferences() {
-      return [];
-    },
-  };
-}
-
 /**
  * The intended production seam. Wraps an arbitrary async resolveFn, mirroring
  * createRadiusSecretResolver. resolveFn receives { secretReference, ownerId,

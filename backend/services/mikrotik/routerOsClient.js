@@ -461,21 +461,6 @@ function buildHealthCommand() {
   return "/system identity print";
 }
 
-function classifyTransportError(err) {
-  const kind =
-    err && typeof err.kind === "string" && KIND_TO_ERROR_CODE[err.kind]
-      ? err.kind
-      : TRANSPORT_FAILURE_KINDS.TRANSPORT;
-  return {
-    kind,
-    code: KIND_TO_ERROR_CODE[kind],
-    retryable:
-      err && typeof err.retryable === "boolean"
-        ? err.retryable
-        : RETRIABLE_KINDS.includes(kind),
-  };
-}
-
 function createRouterOsClient(options = {}) {
   const transport = options.transport;
   const nowMs = typeof options.nowMs === "function" ? options.nowMs : () => Date.now();

@@ -20,6 +20,12 @@ const ownersRoutes = require("./routes/owners");
 const usersRoutes = require("./routes/users");
 const vouchersRoutes = require("./routes/vouchers");
 const hotspotsRoutes = require("./routes/hotspots");
+const communicationRoutes = require("./routes/communicationRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
+const notificationDeviceRoutes = require("./routes/notificationDeviceRoutes");
+const ownerCommunicationFactory = require("./routes/ownerCommunicationRoutes");
+const { db: appDb } = require("./firebase");
+const ownerCommunicationRoutes = ownerCommunicationFactory.createOwnerCommunicationRoutes(appDb);
 const loyaltyRoutes = require("./routes/loyalty");
 const ownerLoyaltyRoutes = require("./routes/ownerLoyalty");
 const reviewsRoutes = require("./routes/reviews");
@@ -34,6 +40,7 @@ const statisticsRoutes = require("./routes/statistics-new");
 const { v4: uuidv4 } = require("uuid");
 const { db } = require("./firebase");
 const { csrfProtection } = require("./middleware/csrf");
+const { getDefaultStore, isRedisReady, getRedisInitError, shutdownRedis } = require("./middleware/rateLimit");
 const ownersSupportRoutes = require("./routes/ownersSupport");
 const supportRoutes = require("./routes/support");
 const brandingRoutes = require("./routes/branding");
@@ -69,7 +76,9 @@ const allowedOrigins = [
 ];
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 5000;
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
 app.use(cors({
   origin: (origin, callback) => {
@@ -174,6 +183,10 @@ app.use("/api/vouchers", vouchersRoutes);
 app.use("/api/routers", routerRoutes);
 app.use("/api", mtnRoutes);
 app.use("/api/hotspots", hotspotsRoutes);
+app.use("/api/communication", communicationRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/notifications/devices", notificationDeviceRoutes);
+app.use("/api/owner/communication", ownerCommunicationRoutes);
 
 app.use("/api/loyalty", loyaltyRoutes);
 app.use("/api/owner/loyalty", ownerLoyaltyRoutes);
@@ -223,8 +236,63 @@ app.get("/api/health", (req, res) => {
 
 // Moved MTN integration into routes/mtn.js
 
-// ✅ Start server
-app.listen(PORT, () => {
+// Initialize distributed rate-limit store (Redis in production, in-memory in dev).
+// This starts the Redis connection in the background; the store is used lazily
+// on first request. In production, Redis must be available or protected routes
+// fail closed with 503.
+try {
+  getDefaultStore();
+  if (IS_PRODUCTION) {
+    const ready = isRedisReady();
+    const initErr = getRedisInitError();
+    if (!ready && initErr) {
+      console.error("[RateLimit] Redis unavailable in production. Protected routes will fail closed:", initErr.message);
+    } else if (ready) {
+      console.log("[RateLimit] Redis distributed rate limiter ready");
+    } else {
+      console.log("[RateLimit] Redis connecting... (protected routes will fail closed until available)");
+    }
+  } else {
+    console.log("[RateLimit] In-memory rate limiter (development/test)");
+  }
+} catch (err) {
+  if (IS_PRODUCTION) {
+    console.error("[RateLimit] Failed to initialize Redis in production:", err.message);
+  } else {
+    console.log("[RateLimit] Falling back to in-memory store:", err.message);
+  }
+}
+
+// Graceful shutdown: stop accepting new connections, allow in-flight
+// requests to finish, close HTTP server, then close Redis connection.
+// Bounded to 10 seconds to avoid hanging indefinitely.
+// Repeated signals during shutdown are ignored to prevent double-shutdown.
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  // 1. Stop accepting new connections.
+  server.close(() => {
+    console.log("[RateLimit] HTTP server stopped accepting new connections");
+    // 4. Close Redis connection only after HTTP server has completed shutdown.
+    shutdownRedis().then(() => {
+      console.log("[RateLimit] Redis connection closed, HTTP server stopped");
+      process.exit(0);
+    }).catch((err) => {
+      console.error("[RateLimit] Redis shutdown error:", err.message);
+      process.exit(0);
+    });
+  });
+
+  // Bounded shutdown: force exit after 10 seconds if graceful shutdown hangs.
+  setTimeout(() => {
+    console.error("[RateLimit] Graceful shutdown timed out; forcing exit");
+    process.exit(1);
+  }, 10000).unref();
+}
+
+const server = app.listen(PORT, () => {
   console.log(`🚀 Server running at http://localhost:${PORT}`);
   console.log("Routes registered:");
   console.log("- /api/statistics/*");
@@ -239,3 +307,6 @@ app.listen(PORT, () => {
   console.log("- /api/branding/*");
   console.log("- /api/referrals/*");
 });
+
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

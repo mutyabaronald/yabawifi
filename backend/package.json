@@ -36,6 +36,8 @@
     "uuid": "^11.1.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0",
     "jest": "^30.5.2"
   }
 }

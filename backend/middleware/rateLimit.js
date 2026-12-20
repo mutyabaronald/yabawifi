@@ -1,6 +1,6 @@
 "use strict";
 /**
- * Phase 1D.3T — Distributed rate limiting middleware.
+ * Phase 1D.3T � Distributed rate limiting middleware.
  *
  * Supports two storage backends:
  *  - InMemoryStore (default, development/test only): process-local Map buckets.
@@ -220,7 +220,7 @@ function createLimiter({ scope, max, windowMs, store }) {
       }
     }
 
-    // Production fail-closed: Redis unavailable → 503.
+    // Production fail-closed: Redis unavailable ? 503.
     if (IS_PRODUCTION && (!storeRef || err)) {
       const initErr = err || getRedisInitError();
       if (!isRedisReady() || initErr) {
@@ -289,6 +289,111 @@ function limiter(scope, max, windowMs) {
   return createLimiter({ scope, max, windowMs });
 }
 
+
+/**
+ * Create a callback-specific rate limiter that fails OPEN on Redis unavailability.
+ *
+ * This is designed for provider callbacks (MTN webhooks) where:
+ * - Signature verification and payment verification remain MANDATORY
+ * - Rate limiting is a secondary protection layer
+ * - Legitimate provider retries must not be blocked by Redis outages
+ *
+ * @param {object} opts
+ * @param {string} opts.scope       Redis key namespace (e.g. "mtn-callback")
+ * @param {number} opts.max         Max requests per window per identity
+ * @param {number} opts.windowMs    Window length in ms
+ * @param {number} [opts.store] Custom store (defaults to getDefaultStore())
+ * @returns {Function} Express async middleware
+ */
+function createCallbackLimiter({ scope, max, windowMs, ipMax, store }) {
+  const callbackStore = store; // Lazy resolution - don't call getDefaultStore() here
+
+  return async function callbackRateLimitMiddleware(req, res, next) {
+    let storeRef = callbackStore;
+    let storeErr = null;
+
+    // Resolve default store lazily (allows Redis to be initialized after module load)
+    if (!storeRef) {
+      try {
+        storeRef = getDefaultStore();
+      } catch (e) {
+        storeErr = e;
+      }
+    }
+
+    // Build callback identity key: prefer verified payment reference (set after signature verification)
+    // Fall back to IP-based key for unauthenticated requests
+    const paymentRef = req.paymentReferenceId || req.headers["x-reference-id"] || req.body?.referenceId || req.body?.depositId || req.body?.withdrawalId;
+    const identity = paymentRef ? `ref:${paymentRef}` : `ip:${req.ip}`;
+    const identityHash = hashIdentity(identity);
+
+    // Primary limit: per payment reference (or IP if no reference)
+    const primaryKey = `${scope}:primary:${identityHash}`;
+
+    // Secondary limit: per IP (bounds total traffic from single source)
+    const ipHash = hashIdentity(`ip:${req.ip}`);
+    const secondaryKey = `${scope}:secondary:${ipHash}`;
+
+    const secondaryMax = ipMax || Math.max(max * 3, 100); // Default: 3x primary or 100, whichever is higher
+
+    async function checkLimit(key, limit, label) {
+      if (!storeRef) {
+        // No store available (dev/test without Redis) - fail open for callbacks
+        return { allowed: true, count: 0 };
+      }
+
+      try {
+        const result = await storeRef.increment(key, windowMs);
+        return { allowed: result.count <= limit, count: result.count, reset: result.reset };
+      } catch (e) {
+        // Redis error - LOG WARNING but fail OPEN for callbacks
+        // Signature verification and payment verification remain mandatory
+        console.warn("[CallbackRateLimit] Redis unavailable, failing open:", {
+          scope,
+          label,
+          error: e.message,
+          ip: req.ip,
+        });
+        return { allowed: true, count: 0, error: e.message };
+      }
+    }
+
+    // Check primary limit (per payment reference)
+    const primaryResult = await checkLimit(primaryKey, max, "primary");
+    if (!primaryResult.allowed) {
+      const retryAfter = Math.max(1, Math.ceil((primaryResult.reset - Date.now()) / 1000));
+      res.set("Retry-After", String(retryAfter));
+      return res.status(429).json({
+        success: false,
+        error: "rate_limited",
+        message: "Too many callbacks for this payment reference",
+        retryAfter,
+      });
+    }
+
+    // Check secondary limit (per IP)
+    const secondaryResult = await checkLimit(secondaryKey, secondaryMax, "secondary");
+    if (!secondaryResult.allowed) {
+      const retryAfter = Math.max(1, Math.ceil((secondaryResult.reset - Date.now()) / 1000));
+      res.set("Retry-After", String(retryAfter));
+      return res.status(429).json({
+        success: false,
+        error: "rate_limited",
+        message: "Too many callbacks from this source",
+        retryAfter,
+      });
+    }
+
+    // Attach rate limit info for logging
+    req.rateLimitInfo = {
+      primary: { count: primaryResult.count, limit: max },
+      secondary: { count: secondaryResult.count, limit: secondaryMax },
+      identityHash,
+    };
+
+    next();
+  };
+}
 module.exports = {
   RateLimitStore,
   InMemoryStore,
@@ -300,4 +405,5 @@ module.exports = {
   getRedisInitError,
   shutdownRedis,
   hashIdentity,
+  createCallbackLimiter,
 };

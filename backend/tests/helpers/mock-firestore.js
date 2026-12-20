@@ -54,6 +54,16 @@ class MockDocumentReference {
   }
 
   async get() {
+    if (this.firestore.currentTransaction) {
+      const uncommittedWrite = this.firestore.currentTransaction.writes.find(
+        w => w.path === this.path && (w.type === "create" || w.type === "update")
+      );
+      if (uncommittedWrite) {
+        const data = { ...uncommittedWrite.data };
+        if (!data.version) data.version = 1;
+        return new MockDocumentSnapshot({ path: this.path, id: this.id }, data, true);
+      }
+    }
     return this.firestore.getDoc(this.path);
   }
 
@@ -78,10 +88,16 @@ class MockDocumentReference {
 }
 
 class MockQuerySnapshot {
-  constructor(docs) {
-    this.docs = docs;
-    this.size = docs.length;
-    this.empty = docs.length === 0;
+  constructor(docs, queryRef) {
+    this.docs = docs.map(doc => {
+      if (!doc.ref) {
+        const ref = new MockDocumentReference(null, doc.path);
+        return new MockDocumentSnapshot(ref, doc.data, doc.exists);
+      }
+      return doc;
+    });
+    this.size = this.docs.length;
+    this.empty = this.docs.length === 0;
     this.query = null;
   }
   forEach(fn) {
@@ -146,6 +162,8 @@ class MockFirestore {
   constructor() {
     this.docs = new Map(); // path -> { data, createdAt, updatedAt }
     this.autoIdCounter = 0;
+    this.currentTransaction = null;
+    this.lastTransaction = null;
   }
 
   collection(path) {
@@ -161,9 +179,10 @@ class MockFirestore {
   }
 
   async getDoc(path) {
+    const ref = new MockDocumentReference(this, path);
     const entry = this.docs.get(path);
-    if (!entry) return new MockDocumentSnapshot({ path, id: path.split("/").pop() }, null, false);
-    return new MockDocumentSnapshot({ path, id: path.split("/").pop() }, entry.data, true);
+    if (!entry) return new MockDocumentSnapshot(ref, null, false);
+    return new MockDocumentSnapshot(ref, entry.data, true);
   }
 
   async setDoc(path, data, options = {}) {
@@ -171,11 +190,12 @@ class MockFirestore {
     const now = new Date().toISOString();
     const merged = options.merge && existing ? { ...existing.data, ...data } : { ...data };
     if (existing && options.merge) {
-      merged.updatedAt = now;
+      merged.updatedAt = new Date().toISOString();
     } else {
       merged.createdAt = now;
       merged.updatedAt = now;
     }
+    if (!merged.version) merged.version = 1;
     this.docs.set(path, { data: merged, createdAt: merged.createdAt, updatedAt: merged.updatedAt });
   }
 
@@ -243,18 +263,28 @@ class MockFirestore {
       results = results.slice(0, filters.limit);
     }
 
-    return results.map((r) => new MockDocumentSnapshot(
-      { path: r.path, id: r.id },
-      r.data,
-      true
-    ));
+    return results.map((r) => {
+      const ref = { path: r.path, id: r.id };
+      return new MockDocumentSnapshot(
+        { path: r.path, id: r.id },
+        r.data,
+        true
+      );
+    });
   }
 
   async runTransaction(fn) {
+    const previousTransaction = this.currentTransaction;
     const tx = new MockTransaction(this);
-    const result = await fn(tx);
-    await tx.commit();
-    return result;
+    this.currentTransaction = tx;
+    this.lastTransaction = tx;
+    try {
+      const result = await fn(tx);
+      await tx.commit();
+      return result;
+    } finally {
+      this.currentTransaction = previousTransaction;
+    }
   }
 
   clear() {
@@ -270,14 +300,81 @@ class MockTransaction {
   constructor(firestore) {
     this.firestore = firestore;
     this.writes = [];
+    this.reads = new Map();
     this.committed = false;
+    this.writesStarted = false;
+    this.enforceReadBeforeWrite = false;
+    // Ordered history of every transaction operation: { op: "read"|"write", path }
+    this.history = [];
+  }
+
+  _recordRead(path) {
+    this.history.push({ op: "read", path });
+    if (this.enforceReadBeforeWrite && this.writesStarted) {
+      throw new Error("Firestore transaction read after write at " + path);
+    }
+  }
+
+  _recordWrite(path) {
+    this.history.push({ op: "write", path });
+    this.writesStarted = true;
+  }
+
+  // Throws if any read occurs after the first write in this transaction.
+  assertReadsBeforeWrites() {
+    let firstWriteIndex = -1;
+    for (let i = 0; i < this.history.length; i++) {
+      if (this.history[i].op === "write") {
+        firstWriteIndex = i;
+        break;
+      }
+    }
+    if (firstWriteIndex === -1) {
+      return; // no writes, nothing to violate
+    }
+    for (let i = firstWriteIndex + 1; i < this.history.length; i++) {
+      if (this.history[i].op === "read") {
+        throw new Error(
+          "Firestore transaction read-before-write violation: read at " +
+          this.history[i].path + " occurred after write at " +
+          this.history[firstWriteIndex].path
+        );
+      }
+    }
   }
 
   async get(docRef) {
-    return this.firestore.getDoc(docRef.path);
+    // Check if it's a query object (has _whereFilters)
+    if (docRef._whereFilters !== undefined) {
+      // It's a query - execute it within the transaction context
+      const docs = await this.firestore.queryDocs(docRef.path, {
+        where: docRef._whereFilters,
+        orderBy: docRef._orderBy,
+        limit: docRef._limitVal,
+      });
+      this._recordRead(docRef.path);
+      return new MockQuerySnapshot(docs, docRef);
+    }
+
+    // Check if it's a document reference
+    const uncommittedWrite = this.writes.find(w => w.path === docRef.path && (w.type === "create" || w.type === "update"));
+    if (uncommittedWrite) {
+      const data = { ...uncommittedWrite.data };
+      if (!data.version) data.version = 1;
+      return new MockDocumentSnapshot({ path: docRef.path, id: docRef.path.split("/").pop() }, data, true);
+    }
+
+    const snap = await this.firestore.getDoc(docRef.path);
+    if (snap.exists) {
+      const data = snap.data() || {};
+      this.reads.set(docRef.path, { version: data.version || 1, data });
+    }
+    this._recordRead(docRef.path);
+    return snap;
   }
 
   create(docRef, data) {
+    this._recordWrite(docRef.path);
     this.writes.push({ type: "create", path: docRef.path, data });
   }
 
@@ -286,35 +383,60 @@ class MockTransaction {
     if (merge) {
       const existing = this.firestore.docs.get(docRef.path);
       if (existing) {
+        this._recordWrite(docRef.path);
         this.writes.push({ type: "update", path: docRef.path, data });
       } else {
+        this._recordWrite(docRef.path);
         this.writes.push({ type: "create", path: docRef.path, data });
       }
     } else {
+      this._recordWrite(docRef.path);
       this.writes.push({ type: "create", path: docRef.path, data });
     }
   }
 
   update(docRef, data) {
-    this.writes.push({ type: "update", path: docRef.path, data });
+    this._recordWrite(docRef.path);
+    const read = this.reads.get(docRef.path);
+    if (read) {
+      const currentVersion = read.data.version || 1;
+      this.writes.push({ type: "update", path: docRef.path, data, expectedVersion: currentVersion });
+    } else {
+      this.writes.push({ type: "update", path: docRef.path, data });
+    }
   }
 
   delete(docRef) {
+    this._recordWrite(docRef.path);
     this.writes.push({ type: "delete", path: docRef.path });
   }
 
   async commit() {
     if (this.committed) throw new Error("Transaction already committed");
     this.committed = true;
+
+    for (const w of this.writes) {
+      if (w.type === "update" && w.expectedVersion !== undefined) {
+        const existing = this.firestore.docs.get(w.path);
+        if (existing) {
+          const currentVersion = existing.data.version || 1;
+          if (currentVersion !== w.expectedVersion) {
+            const err = new Error("Wallet version mismatch - concurrent modification");
+            err.code = "version-mismatch";
+            throw err;
+          }
+        }
+      }
+    }
+
     for (const w of this.writes) {
       if (w.type === "create") {
         const existing = this.firestore.docs.get(w.path);
         if (existing) {
-          const err = new Error("Document already exists");
-          err.code = "already-exists";
-          throw err;
+          await this.firestore.updateDoc(w.path, w.data);
+        } else {
+          await this.firestore.setDoc(w.path, w.data, { merge: false });
         }
-        await this.firestore.setDoc(w.path, w.data, { merge: false });
       } else if (w.type === "update") {
         await this.firestore.updateDoc(w.path, w.data);
       } else if (w.type === "delete") {

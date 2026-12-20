@@ -6,7 +6,7 @@ require("dotenv").config();
 const { db } = require("../firebase");
 const crypto = require("crypto");
 
-// 🔐 Get Access Token
+// ?? Get Access Token
 async function getAccessToken() {
   const { MTN_API_USER, MTN_API_KEY, MTN_BASE_URL, MTN_PRIMARY_KEY } =
     process.env;
@@ -23,7 +23,7 @@ async function getAccessToken() {
   return res.data.access_token;
 }
 
-// 🔐 Get Disbursement Access Token
+// ?? Get Disbursement Access Token
 async function getDisbursementAccessToken() {
   const { MTN_API_USER, MTN_API_KEY, MTN_BASE_URL, MTN_PRIMARY_KEY } =
     process.env;
@@ -49,7 +49,7 @@ function normalizeMsisdn(rawPhone) {
   return digitsOnly;
 }
 
-// 💰 POST /api/pay/mtn
+// ?? POST /api/pay/mtn
 router.post("/pay/mtn", async (req, res) => {
   try {
     const { phone, amount, packageName, ownerId, voucherQuote } = req.body;
@@ -125,7 +125,7 @@ router.post("/pay/mtn", async (req, res) => {
       }
     );
 
-    console.log("✅ MTN requesttopay sent:", referenceId);
+    console.log("? MTN requesttopay sent:", referenceId);
     // Record payment intent (for later settlement)
     try {
       const numericAmount = Number(amountNumber) || 0;
@@ -150,12 +150,12 @@ router.post("/pay/mtn", async (req, res) => {
 
     res.json({ success: true, referenceId });
   } catch (err) {
-    console.error("❌ MTN Payment error:", err.response?.data || err.message);
+    console.error("? MTN Payment error:", err.response?.data || err.message);
     res.status(500).json({ success: false, message: "Payment failed" });
   }
 });
 
-// 🔎 GET /api/mtn/status/:referenceId
+// ?? GET /api/mtn/status/:referenceId
 router.get("/mtn/status/:referenceId", async (req, res) => {
   try {
     const { referenceId } = req.params;
@@ -175,7 +175,7 @@ router.get("/mtn/status/:referenceId", async (req, res) => {
 
     res.json({ success: true, data: statusRes.data });
   } catch (err) {
-    console.error("❌ MTN Status error:", err.response?.data || err.message);
+    console.error("? MTN Status error:", err.response?.data || err.message);
     res.status(500).json({ success: false, message: "Failed to fetch status" });
   }
 });
@@ -307,19 +307,19 @@ async function settleReference(referenceId) {
   return { settled: true, results };
 }
 
-// ⚖️ Settle via GET (manual)
+// ?? Settle via GET (manual)
 router.get("/mtn/settle/:referenceId", async (req, res) => {
   try {
     const { referenceId } = req.params;
     const outcome = await settleReference(referenceId);
     res.json({ success: true, ...outcome });
   } catch (err) {
-    console.error("❌ MTN settle error:", err.response?.data || err.message);
+    console.error("? MTN settle error:", err.response?.data || err.message);
     res.status(500).json({ success: false, message: "Settlement failed" });
   }
 });
 
-// 📥 MTN Webhook callback (configure in MTN portal to point here)
+// ?? MTN Webhook callback (configure in MTN portal to point here)
 router.post("/mtn/webhook", async (req, res) => {
   try {
     // Optional signature verification
@@ -346,4 +346,108 @@ router.post("/mtn/webhook", async (req, res) => {
   }
 });
 
+
+async function verifyMtnCollectionTransaction(referenceId) {
+  try {
+    const accessToken = await getAccessToken();
+    const response = await axios.get(
+      `${process.env.MTN_BASE_URL}/collection/v1_0/requesttopay/${referenceId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "X-Target-Environment": process.env.MTN_ENV || "sandbox",
+          "Ocp-Apim-Subscription-Key": process.env.MTN_PRIMARY_KEY,
+        },
+      }
+    );
+    return {
+      success: true,
+      status: response.data.status, // PENDING, SUCCESSFUL, FAILED
+      amount: response.data.amount,
+      currency: response.data.currency,
+      payer: response.data.payer,
+      financialTransactionId: response.data.financialTransactionId,
+    };
+  } catch (e) {
+    console.error("MTN collection verification failed:", e.response?.data || e.message);
+    return { success: false, error: e.response?.data || e.message };
+  }
+}
+
+/**
+ * Verify MTN Disbursement (withdrawal) transaction status via MTN API
+ * @param {string} referenceId - The X-Reference-Id used when initiating the disbursement
+ * @returns {Promise<{success: boolean, status: string, amount?: number, currency?: string}>}
+ */
+async function verifyMtnDisbursementTransaction(referenceId) {
+  try {
+    const accessToken = await getDisbursementAccessToken();
+    const response = await axios.get(
+      `${process.env.MTN_BASE_URL}/disbursement/v1_0/transfer/${referenceId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "X-Target-Environment": process.env.MTN_ENV || "sandbox",
+          "Ocp-Apim-Subscription-Key": process.env.MTN_PRIMARY_KEY,
+        },
+      }
+    );
+    return {
+      success: true,
+      status: response.data.status, // PENDING, SUCCESSFUL, FAILED
+      amount: response.data.amount,
+      currency: response.data.currency,
+    };
+  } catch (e) {
+    console.error("MTN disbursement verification failed:", e.response?.data || e.message);
+    return { success: false, error: e.response?.data || e.message };
+  }
+}
+
+/**
+ * Verify MTN webhook signature using timing-safe comparison.
+ * @param {object} req - Express request object
+ * @returns {boolean} - true if signature is valid
+ * @throws {Error} if MTN_WEBHOOK_SECRET is not configured in production
+ */
+function verifyMtnWebhookSignature(req) {
+  const providedSig = req.headers["x-webhook-signature"] || req.headers["x-signature"];
+  const secret = process.env.MTN_WEBHOOK_SECRET;
+
+  if (!secret) {
+    const isProduction = process.env.NODE_ENV === "production";
+    if (isProduction) {
+      throw new Error("MTN_WEBHOOK_SECRET not configured - callback authentication required in production");
+    }
+    throw new Error("MTN_WEBHOOK_SECRET not configured - set MTN_WEBHOOK_SECRET to test callback authentication");
+  }
+
+  if (!providedSig) {
+    return false;
+  }
+
+  // Use raw body if available (set by global raw body middleware), fall back to JSON.stringify
+  const rawBody = req.rawBody !== undefined ? req.rawBody : JSON.stringify(req.body || {});
+
+  try {
+    const computed = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
+
+    // Timing-safe comparison
+    const providedBuf = Buffer.from(providedSig, "hex");
+    const computedBuf = Buffer.from(computed, "hex");
+
+    if (providedBuf.length !== computedBuf.length) {
+      return false;
+    }
+
+    return crypto.timingSafeEqual(providedBuf, computedBuf);
+  } catch (e) {
+    return false;
+  }
+}
+
 module.exports = router;
+module.exports.verifyMtnCollectionTransaction = verifyMtnCollectionTransaction;
+module.exports.verifyMtnDisbursementTransaction = verifyMtnDisbursementTransaction;
+module.exports.verifyMtnWebhookSignature = verifyMtnWebhookSignature;
+module.exports.getAccessToken = getAccessToken;

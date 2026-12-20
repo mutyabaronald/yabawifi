@@ -13,6 +13,7 @@ const {
   getWalletTransactions,
   getDepositIntents,
   getWithdrawalRequests,
+  normalizeMsisdn,
 } = require("../services/customerWalletService");
 const { v4: uuidv4 } = require("uuid");
 const axios = require("axios");
@@ -22,15 +23,123 @@ const {
   verifyMtnCollectionTransaction,
   verifyMtnDisbursementTransaction,
   verifyMtnWebhookSignature,
-  checkCallbackRateLimit,
+  getAccessToken,
 } = require("./mtn");
+const { createCallbackLimiter } = require("../middleware/rateLimit");
 
-function normalizeMsisdn(rawPhone) {
-  const digitsOnly = String(rawPhone || "").replace(/\D/g, "");
-  if (!digitsOnly) return "";
-  if (digitsOnly.startsWith("256")) return digitsOnly;
-  if (digitsOnly.startsWith("0")) return `256${digitsOnly.slice(1)}`;
-  return digitsOnly;
+// Callback rate limiters
+const depositCallbackLimiter = createCallbackLimiter({
+  scope: "mtn-deposit-callback",
+  max: 30,
+  windowMs: 60 * 1000,
+  ipMax: 100,
+});
+
+const withdrawalCallbackLimiter = createCallbackLimiter({
+  scope: "mtn-withdrawal-callback",
+  max: 30,
+  windowMs: 60 * 1000,
+  ipMax: 100,
+});
+
+const DEPOSIT_INTENTS_COLLECTION = "deposit_intents";
+const CALLBACK_REFERENCE_FIELDS = ["depositId", "referenceId", "externalId", "providerReference"];
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function collectCallbackReferences(req) {
+  const supplied = [];
+  const header = req.headers["x-reference-id"];
+
+  if (header !== undefined && header !== null) {
+    if (Array.isArray(header)) {
+      const err = new Error("Duplicate X-Reference-Id headers are not allowed");
+      err.status = 400;
+      throw err;
+    }
+    const value = String(header).trim();
+    if (value !== "") supplied.push({ field: "x-reference-id", value });
+  }
+
+  for (const field of CALLBACK_REFERENCE_FIELDS) {
+    const value = req.body?.[field];
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      supplied.push({ field: `body.${field}`, value: String(value).trim() });
+    }
+  }
+
+  const seen = new Set();
+  return supplied.filter(({ value }) => {
+    if (seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+}
+
+async function findDepositsByReferenceValue(value) {
+  const matches = new Map();
+
+  const addMatches = async (query) => {
+    const snap = await query.get();
+    for (const doc of snap.docs) {
+      const data = doc.data() || {};
+      const depositId = data.depositId || doc.id;
+      if (!matches.has(depositId)) {
+        matches.set(depositId, { depositId, ...data, __docId: doc.id });
+      }
+    }
+  };
+
+  if (UUID_PATTERN.test(value)) {
+    await addMatches(db.collection(DEPOSIT_INTENTS_COLLECTION).where("depositId", "==", value));
+    await addMatches(db.collection(DEPOSIT_INTENTS_COLLECTION).where("providerReference", "==", value));
+  } else {
+    await addMatches(db.collection(DEPOSIT_INTENTS_COLLECTION).where("externalId", "==", value));
+    await addMatches(db.collection(DEPOSIT_INTENTS_COLLECTION).where("referenceId", "==", value));
+    await addMatches(db.collection(DEPOSIT_INTENTS_COLLECTION).where("providerReference", "==", value));
+  }
+
+  return [...matches.values()];
+}
+
+async function resolveDepositForCallback(req) {
+  const candidates = collectCallbackReferences(req);
+  if (candidates.length === 0) {
+    const err = new Error("Missing referenceId (X-Reference-Id header or body depositId/referenceId/externalId)");
+    err.status = 400;
+    throw err;
+  }
+
+  const resolutions = [];
+  for (const candidate of candidates) {
+    resolutions.push({ candidate, deposits: await findDepositsByReferenceValue(candidate.value) });
+  }
+
+  const resolvedIds = new Set();
+  for (const { deposits } of resolutions) {
+    for (const deposit of deposits) resolvedIds.add(deposit.depositId);
+  }
+
+  if (resolvedIds.size === 0) {
+    const err = new Error("Deposit intent not found");
+    err.status = 404;
+    throw err;
+  }
+  if (resolvedIds.size > 1) {
+    const err = new Error("Conflicting callback references");
+    err.status = 409;
+    throw err;
+  }
+
+  const depositId = [...resolvedIds][0];
+  for (const { deposits } of resolutions) {
+    if (deposits.length !== 1 || deposits[0].depositId !== depositId) {
+      const err = new Error("Conflicting callback references");
+      err.status = 409;
+      throw err;
+    }
+  }
+
+  return resolutions[0].deposits[0];
 }
 
 router.get("/balance", authenticateCustomer, requirePhone, async (req, res) => {
@@ -94,14 +203,24 @@ router.post("/deposit/initiate", authenticateCustomer, requirePhone, async (req,
       ? phoneToUse.replace(/\D/g, "")
       : `256${phoneToUse.replace(/\D/g, "").slice(1)}`;
 
-    const result = await createDepositIntent({
-      customerPhone: req.customer.userPhone,
-      amount,
-      provider,
-      mobileMoneyNumber: msisdn,
-      metadata: { userAgent: req.get("user-agent") },
-    });
-
+    let result;
+    try {
+      result = await createDepositIntent({
+        customerPhone: req.customer.userPhone,
+        amount,
+        provider,
+        mobileMoneyNumber: msisdn,
+        metadata: { userAgent: req.get("user-agent") },
+      });
+    } catch (err) {
+      if (err.message && err.message.includes("Deposit already in progress")) {
+        return res.status(409).json({
+          success: false,
+          message: "Deposit already in progress for this customer",
+        });
+      }
+      throw err;
+    }
     let providerReference = null;
     let checkoutUrl = null;
 
@@ -109,14 +228,13 @@ router.post("/deposit/initiate", authenticateCustomer, requirePhone, async (req,
       try {
         const accessToken = await getAccessToken();
         const currency = (process.env.MTN_ENV || "sandbox") === "sandbox" ? "EUR" : "UGX";
-        const externalId = `DEP-${result.referenceId}`;
 
         const response = await axios.post(
           `${process.env.MTN_BASE_URL}/collection/v1_0/requesttopay`,
           {
             amount: amount.toString(),
             currency,
-            externalId,
+            externalId: result.externalId,
             payer: {
               partyIdType: "MSISDN",
               partyId: msisdn,
@@ -129,13 +247,13 @@ router.post("/deposit/initiate", authenticateCustomer, requirePhone, async (req,
               Authorization: `Bearer ${accessToken}`,
               "X-Target-Environment": process.env.MTN_ENV || "sandbox",
               "Ocp-Apim-Subscription-Key": process.env.MTN_PRIMARY_KEY,
-              "X-Reference-Id": result.depositId,
+              "X-Reference-Id": result.providerReference,
               "Content-Type": "application/json",
             },
           }
         );
 
-        providerReference = result.depositId;
+        providerReference = result.providerReference;
       } catch (err) {
         console.error("MTN deposit initiation error:", err.response?.data || err.message);
         return res.status(500).json({ success: false, message: "Failed to initiate deposit with provider" });
@@ -144,17 +262,11 @@ router.post("/deposit/initiate", authenticateCustomer, requirePhone, async (req,
       return res.status(400).json({ success: false, message: "Airtel deposits not yet supported" });
     }
 
-    await require("../services/customerWalletService").confirmDeposit(
-      result.depositId,
-      providerReference,
-      { initiated: true },
-      "pending"
-    );
-
     res.json({
       success: true,
       depositId: result.depositId,
       referenceId: result.referenceId,
+      externalId: result.externalId,
       providerReference,
       amount,
       status: "pending",
@@ -166,30 +278,25 @@ router.post("/deposit/initiate", authenticateCustomer, requirePhone, async (req,
   }
 });
 
-router.post("/deposit/callback", async (req, res) => {
+router.post("/deposit/callback", depositCallbackLimiter, async (req, res) => {
   try {
-    // Rate limiting
-    const clientIp = req.ip || req.connection.remoteAddress || "unknown";
-    if (!checkCallbackRateLimit(clientIp)) {
-      return res.status(429).json({ success: false, message: "Too many callback requests" });
-    }
-
-    // Verify MTN webhook signature if secret is configured
+    // Signature verification (throws in production if secret not configured)
     if (!verifyMtnWebhookSignature(req)) {
       console.warn("Invalid MTN webhook signature for deposit callback from IP:", req.ip);
       return res.status(401).json({ success: false, message: "Invalid signature" });
     }
 
-    // MTN sends referenceId in header or body
-    const referenceId = req.headers["x-reference-id"] || req.body?.depositId;
-    const providerStatus = req.body?.status;
+    // Resolve the deposit using the exact provider correlation references.
+    // The header (provider echo) takes precedence; any supplied body fields
+    // must resolve to the same deposit or the callback is rejected.
+    const deposit = await resolveDepositForCallback(req);
 
-    if (!referenceId) {
-      return res.status(400).json({ success: false, message: "Missing referenceId (X-Reference-Id header)" });
-    }
+    // Always verify using the provider correlation stored with the deposit,
+    // never an untrusted callback field.
+    const providerReference = deposit.providerReference || deposit.depositId;
 
     // Verify transaction status with MTN API
-    const verification = await verifyMtnCollectionTransaction(referenceId);
+    const verification = await verifyMtnCollectionTransaction(providerReference);
     if (!verification.success) {
       console.error("MTN collection verification failed:", verification.error);
       return res.status(502).json({ success: false, message: "Provider verification failed" });
@@ -206,17 +313,6 @@ router.post("/deposit/callback", async (req, res) => {
     const verifiedAmount = verification.amount;
     const verifiedCurrency = verification.currency;
 
-    // Find the deposit intent by referenceId
-    const depositIntentsRef = db.collection("deposit_intents");
-    const depositQuery = await depositIntentsRef.where("referenceId", "==", referenceId).limit(1).get();
-    if (depositQuery.empty) {
-      console.warn("Deposit callback for unknown referenceId:", referenceId);
-      return res.status(404).json({ success: false, message: "Deposit intent not found" });
-    }
-
-    const depositDoc = depositQuery.docs[0];
-    const deposit = depositDoc.data();
-
     // Verify amount matches
     if (verifiedAmount && deposit.amount && Number(verifiedAmount) !== Number(deposit.amount)) {
       console.warn("Amount mismatch in deposit callback:", { expected: deposit.amount, received: verifiedAmount });
@@ -229,18 +325,18 @@ router.post("/deposit/callback", async (req, res) => {
       return res.status(400).json({ success: false, message: "Currency mismatch" });
     }
 
-    // Confirm deposit using verified status
+    // Confirm deposit using verified status (idempotent via confirmDeposit)
     const result = await confirmDeposit(
-      depositDoc.id,
-      referenceId,
+      deposit.depositId,
+      providerReference,
       { ...verification, providerStatus: mtnStatus },
       mappedStatus
     );
 
-    // Log security event
+    // Log security event (no sensitive data)
     console.info("Deposit callback processed:", {
-      referenceId,
-      depositId: depositDoc.id,
+      providerReference,
+      depositId: deposit.depositId,
       mtnStatus,
       mappedStatus,
       amount: verifiedAmount,
@@ -249,6 +345,15 @@ router.post("/deposit/callback", async (req, res) => {
 
     res.json({ success: true, ...result });
   } catch (err) {
+    if (err.status === 400 || err.status === 404 || err.status === 409) {
+      return res.status(err.status).json({ success: false, message: err.message });
+    }
+
+    // Handle configuration errors
+    if (err.message && err.message.includes("MTN_WEBHOOK_SECRET")) {
+      console.error("Deposit callback configuration error:", err.message);
+      return res.status(500).json({ success: false, message: "Callback authentication not configured" });
+    }
     console.error("Deposit callback error:", err);
     res.status(500).json({ success: false, message: err.message });
   }
@@ -270,15 +375,9 @@ router.post("/withdraw", authenticateCustomer, requirePhone, async (req, res) =>
   return res.status(400).json({ success: false, message: "Customer withdrawals are not supported under the centralized network model" });
 });
 
-router.post("/withdraw/callback", async (req, res) => {
+router.post("/withdraw/callback", withdrawalCallbackLimiter, async (req, res) => {
   try {
-    // Rate limiting
-    const clientIp = req.ip || req.connection.remoteAddress || "unknown";
-    if (!checkCallbackRateLimit(clientIp)) {
-      return res.status(429).json({ success: false, message: "Too many callback requests" });
-    }
-
-    // Verify MTN webhook signature if secret is configured
+    // Signature verification (throws in production if secret not configured)
     if (!verifyMtnWebhookSignature(req)) {
       console.warn("Invalid MTN webhook signature for withdrawal callback from IP:", req.ip);
       return res.status(401).json({ success: false, message: "Invalid signature" });
@@ -286,7 +385,6 @@ router.post("/withdraw/callback", async (req, res) => {
 
     // MTN sends referenceId in header or body
     const referenceId = req.headers["x-reference-id"] || req.body?.withdrawalId;
-    const providerStatus = req.body?.status;
 
     if (!referenceId) {
       return res.status(400).json({ success: false, message: "Missing referenceId (X-Reference-Id header)" });
@@ -332,7 +430,7 @@ router.post("/withdraw/callback", async (req, res) => {
       return res.status(400).json({ success: false, message: "Currency mismatch" });
     }
 
-    // Process withdrawal using verified status
+    // Process withdrawal using verified status (idempotent via processWithdrawal)
     const result = await processWithdrawal(
       referenceId,
       referenceId,
@@ -340,7 +438,7 @@ router.post("/withdraw/callback", async (req, res) => {
       mappedStatus
     );
 
-    // Log security event
+    // Log security event (no sensitive data)
     console.info("Withdrawal callback processed:", {
       referenceId,
       mtnStatus,
@@ -351,6 +449,11 @@ router.post("/withdraw/callback", async (req, res) => {
 
     res.json({ success: true, ...result });
   } catch (err) {
+    // Handle configuration errors
+    if (err.message && err.message.includes("MTN_WEBHOOK_SECRET")) {
+      console.error("Withdrawal callback configuration error:", err.message);
+      return res.status(500).json({ success: false, message: "Callback authentication not configured" });
+    }
     console.error("Withdrawal callback error:", err);
     res.status(500).json({ success: false, message: err.message });
   }

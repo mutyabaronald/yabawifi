@@ -876,8 +876,43 @@ async function processWithdrawal(withdrawalId, providerReference, providerRespon
 
     const wallet = walletSnap.data();
 
-    if (isSuccessful) {
-      const newBalance = wallet.balance - withdrawal.amount;
+    // Read-before-write: verify the reserved wallet transaction belongs to
+    // exactly this withdrawal before releasing or consuming the reservation.
+    // This guarantees the reservation is released at most once and only for
+    // the withdrawal being processed (rules B7 and C). All reads complete
+    // before any write in this transaction.
+    const reservedTxnRef = withdrawal.reservedTransactionId
+      ? db.collection(WALLET_TRANSACTIONS_COLLECTION).doc(withdrawal.reservedTransactionId)
+      : null;
+    if (!reservedTxnRef) {
+      throw new Error("Withdrawal has no reserved transaction");
+    }
+    const reservedTxnSnap = await txn.get(reservedTxnRef);
+    if (!reservedTxnSnap.exists) {
+      throw new Error("Withdrawal reservation transaction not found");
+    }
+    const reservedTxn = reservedTxnSnap.data();
+    if (
+      reservedTxn.type !== WALLET_TXN_TYPES.WITHDRAWAL ||
+      reservedTxn.amount !== withdrawal.amount ||
+      reservedTxn.status !== WALLET_TXN_STATUS.RESERVED ||
+      reservedTxn.metadata?.withdrawalId !== withdrawalId
+    ) {
+      throw new Error("Withdrawal reservation does not belong to this withdrawal");
+    }
+
+    const terminalTxnStatus = isSuccessful
+      ? WALLET_TXN_STATUS.COMPLETED
+      : status === WITHDRAWAL_STATUS.REVERSED
+        ? WALLET_TXN_STATUS.REVERSED
+        : WALLET_TXN_STATUS.FAILED;
+
+    if (isSuccessful || isFailed) {
+      // Settlement debits available balance AND consumes the reservation.
+      // Failure/reversal releases the reservation back to available balance;
+      // available (unreserved) balance is untouched because the money never
+      // left the wallet.
+      const newBalance = wallet.balance - (isSuccessful ? withdrawal.amount : 0);
       const newReserved = wallet.reservedBalance - withdrawal.amount;
       const newVersion = wallet.version + 1;
 
@@ -892,44 +927,40 @@ async function processWithdrawal(withdrawalId, providerReference, providerRespon
         updatedAt: new Date().toISOString(),
       });
 
-      const txnRef = db.collection(WALLET_TRANSACTIONS_COLLECTION).doc(withdrawal.reservedTransactionId);
-      if (txnRef) {
-txn.update(txnRef, {
-          status: "completed",
-          completedAt: nowIso(),
-        });
-      }
-    } else if (isFailed) {
-      const newReserved = wallet.reservedBalance - withdrawal.amount;
-      const newVersion = wallet.version + 1;
-
-      if (newReserved < 0) {
-        throw new Error("Invalid reserved balance after withdrawal failure");
-      }
-
-      txn.update(walletRef, {
-        reservedBalance: newReserved,
-        version: newVersion,
-        updatedAt: new Date().toISOString(),
+      txn.update(reservedTxnRef, {
+        status: terminalTxnStatus,
+        completedAt: nowIso(),
       });
-
-      const txnRef = db.collection(WALLET_TRANSACTIONS_COLLECTION).doc(withdrawal.reservedTransactionId);
-      if (txnRef) {
-txn.update(txnRef, {
-          status: "failed",
-          completedAt: nowIso(),
-        });
-      }
     }
 
+    // Non-terminal provider states (PROVIDER_PENDING, PROCESSING, UNKNOWN):
+    // retain the reservation, record the provider's current view, do not
+    // debit or credit the wallet.
+    if (status === WITHDRAWAL_STATUS.PROVIDER_PENDING
+      || status === WITHDRAWAL_STATUS.PROCESSING
+      || status === "unknown") {
+      txn.update(withdrawalRef, {
+        status,
+        providerReference,
+        providerResponse,
+        updatedAt: new Date().toISOString(),
+      });
+      return { withdrawalId, status, alreadyProcessed: false };
+    }
+
+    // Terminal transitions: SETTLED / FAILED / REVERSED.
     txn.update(withdrawalRef, {
-      status: isSuccessful ? WITHDRAWAL_STATUS.SETTLED : (status === WITHDRAWAL_STATUS.REVERSED ? WITHDRAWAL_STATUS.REVERSED : WITHDRAWAL_STATUS.FAILED),
+      status: isSuccessful ? WITHDRAWAL_STATUS.SETTLED : status,
       providerReference,
       providerResponse,
       updatedAt: new Date().toISOString(),
     });
 
-    return { withdrawalId, status: isSuccessful ? WITHDRAWAL_STATUS.SETTLED : (status === WITHDRAWAL_STATUS.REVERSED ? WITHDRAWAL_STATUS.REVERSED : WITHDRAWAL_STATUS.FAILED) };
+    return {
+      withdrawalId,
+      status: isSuccessful ? WITHDRAWAL_STATUS.SETTLED : status,
+      alreadyProcessed: false,
+    };
   });
 }
 

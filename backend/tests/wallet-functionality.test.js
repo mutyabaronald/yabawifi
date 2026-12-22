@@ -1,4 +1,6 @@
-"use strict";
+﻿"use strict";
+
+process.env.NODE_ENV = "test";
 
 const assert = require("assert");
 const crypto = require("crypto");
@@ -3514,6 +3516,144 @@ await describe("Customer Wallet — Withdrawals", async () => {
     } catch (e) {
       ta.ok(e.message.includes("Insufficient available balance"));
     }
+  });
+
+
+  await test("reserved transaction ownership mismatch rejects settlement", async () => {
+    resetFirestore();
+    const { getOrCreateCustomerWallet, updateWalletBalance, createWithdrawalRequest, processWithdrawal, getCustomerWallet } = require("../services/customerWalletService.js");
+
+    const wallet = await getOrCreateCustomerWallet("256700000030");
+    await updateWalletBalance("256700000030", 50000, 0, 1);
+
+    const result = await createWithdrawalRequest({
+      customerPhone: "256700000030",
+      amount: 20000,
+      mobileMoneyNumber: "256700000030",
+      provider: "mtn",
+    });
+
+    // Tamper the reserved transaction so it no longer belongs to this withdrawal.
+    const reservedTxnRef = firebaseMock._db.collection("wallet_transactions").doc(result.walletTransactionId);
+    const reservedSnap = await reservedTxnRef.get();
+    await reservedTxnRef.set({ ...reservedSnap.data(), metadata: { ...reservedSnap.data().metadata, withdrawalId: "some-other-withdrawal-id" } });
+
+    try {
+      await processWithdrawal(result.withdrawalId, result.withdrawalId, { initiated: true }, "settled");
+      ta.fail("Should have thrown reservation ownership mismatch error");
+    } catch (e) {
+      ta.ok(e.message.includes("reservation does not belong to this withdrawal"), `got: ${e.message}`);
+    }
+
+    // Balances unchanged: no debit, no release.
+    const wallet2 = await getCustomerWallet("256700000030");
+    ta.strictEqual(wallet2.balance, 50000);
+    ta.strictEqual(wallet2.reservedBalance, 20000);
+  });
+
+  await test("reversed withdrawal keeps reserved transaction distinct (reversed, not failed)", async () => {
+    resetFirestore();
+    const { getOrCreateCustomerWallet, updateWalletBalance, createWithdrawalRequest, processWithdrawal, getCustomerWallet } = require("../services/customerWalletService.js");
+
+    const wallet = await getOrCreateCustomerWallet("256700000031");
+    await updateWalletBalance("256700000031", 50000, 0, 1);
+
+    const result = await createWithdrawalRequest({
+      customerPhone: "256700000031",
+      amount: 20000,
+      mobileMoneyNumber: "256700000031",
+      provider: "mtn",
+    });
+
+    const result1 = await processWithdrawal(result.withdrawalId, result.withdrawalId, { error: "Reversed" }, "reversed");
+    ta.strictEqual(result1.status, "reversed");
+
+    // Reserved wallet transaction must be REVERSED, not collapsed to FAILED.
+    const reservedTxnRef = firebaseMock._db.collection("wallet_transactions").doc(result.walletTransactionId);
+    const reservedSnap = await reservedTxnRef.get();
+    ta.strictEqual(reservedSnap.data().status, "reversed");
+
+    // Withdrawal persists as REVERSED distinctly.
+    const withdrawalRequestsRef = firebaseMock._db.collection("withdrawal_requests");
+    const wSnap = await withdrawalRequestsRef.doc(result.withdrawalId).get();
+    ta.strictEqual(wSnap.data().status, "reversed");
+
+    // Reservation released once; balance untouched.
+    const wallet2 = await getCustomerWallet("256700000031");
+    ta.strictEqual(wallet2.reservedBalance, 0);
+    ta.strictEqual(wallet2.balance, 50000);
+  });
+
+  await test("failed withdrawal followed by late success callback rejects and preserves state", async () => {
+    resetFirestore();
+    const { getOrCreateCustomerWallet, updateWalletBalance, createWithdrawalRequest, processWithdrawal, getCustomerWallet } = require("../services/customerWalletService.js");
+
+    const wallet = await getOrCreateCustomerWallet("256700000032");
+    await updateWalletBalance("256700000032", 50000, 0, 1);
+
+    const result = await createWithdrawalRequest({
+      customerPhone: "256700000032",
+      amount: 20000,
+      mobileMoneyNumber: "256700000032",
+      provider: "mtn",
+    });
+
+    // First FAILED callback releases the reservation.
+    const result1 = await processWithdrawal(result.withdrawalId, result.withdrawalId, { error: "Insufficient funds" }, "failed");
+    ta.strictEqual(result1.status, "failed");
+
+    // Late SETTLED callback must be rejected (different terminal state).
+    try {
+      await processWithdrawal(result.withdrawalId, result.withdrawalId, { initiated: true }, "settled");
+      ta.fail("Should have thrown terminal transition error");
+    } catch (e) {
+      ta.ok(e.message.includes("Cannot transition terminal withdrawal to a different terminal state"));
+    }
+
+    // State preserved: withdrawal FAILED, reservation released once, balance untouched.
+    const withdrawalRequestsRef = firebaseMock._db.collection("withdrawal_requests");
+    const wSnap = await withdrawalRequestsRef.doc(result.withdrawalId).get();
+    ta.strictEqual(wSnap.data().status, "failed");
+
+    const wallet2 = await getCustomerWallet("256700000032");
+    ta.strictEqual(wallet2.reservedBalance, 0);
+    ta.strictEqual(wallet2.balance, 50000);
+  });
+
+  await test("transaction enforces reads before writes", async () => {
+    resetFirestore();
+    const { getOrCreateCustomerWallet, updateWalletBalance, createWithdrawalRequest, processWithdrawal, getCustomerWallet } = require("../services/customerWalletService.js");
+
+    const wallet = await getOrCreateCustomerWallet("256700000033");
+    await updateWalletBalance("256700000033", 50000, 0, 1);
+
+    const result = await createWithdrawalRequest({
+      customerPhone: "256700000033",
+      amount: 20000,
+      mobileMoneyNumber: "256700000033",
+      provider: "mtn",
+    });
+
+    await processWithdrawal(result.withdrawalId, result.withdrawalId, { initiated: true }, "settled");
+
+    // All reads must precede all writes in the transaction.
+    const lastTx = firebaseMock._db.lastTransaction;
+    ta.ok(lastTx, "transaction recorded");
+    ta.doesNotThrow(() => lastTx.assertReadsBeforeWrites(), "no read-after-write violation");
+
+    const history = lastTx.history || [];
+    const reads = history.filter(o => o.op === "read").map(o => o.path);
+    const writes = history.filter(o => o.op === "write").map(o => o.path);
+    ta.ok(reads.length >= 3, `expected at least 3 reads (withdrawal, wallet, reserved txn), got ${reads.length}`);
+    ta.ok(writes.length >= 2, `expected at least 2 writes (wallet, reserved txn), got ${writes.length}`);
+    // The last read must come before the first write.
+    let lastReadIndex = -1;
+    let firstWriteIndex = -1;
+    for (let i = 0; i < history.length; i++) {
+      if (history[i].op === "read") lastReadIndex = i;
+      if (history[i].op === "write" && firstWriteIndex === -1) firstWriteIndex = i;
+    }
+    ta.ok(lastReadIndex < firstWriteIndex, "all reads precede all writes");
   });
 
 });

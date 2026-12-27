@@ -226,12 +226,31 @@ app.use(
 );
 
 // Health check endpoint for Render.com
+// Distinguishes application health from Redis readiness so Render can
+// tell whether the app itself is up even if the rate-limit store is down.
 app.get("/api/health", (req, res) => {
-  res.status(200).json({
+  const redisReady = isRedisReady();
+  const redisInitError = getRedisInitError();
+  const isProd = process.env.NODE_ENV === "production";
+
+  const response = {
     status: "OK",
     message: "WiFi Automation API is running",
     timestamp: new Date().toISOString(),
-  });
+    redis: {
+      ready: redisReady,
+    },
+  };
+
+  if (isProd) {
+    if (!redisReady && redisInitError) {
+      response.redis.warning = "Redis not ready; protected endpoints will fail closed";
+    } else if (!redisReady) {
+      response.redis.warning = "Redis connecting; protected endpoints will fail closed until available";
+    }
+  }
+
+  res.status(200).json(response);
 });
 
 // Moved MTN integration into routes/mtn.js

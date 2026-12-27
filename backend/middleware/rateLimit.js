@@ -14,8 +14,6 @@
  */
 
 const crypto = require("crypto");
-const NODE_ENV = process.env.NODE_ENV || "development";
-const IS_PRODUCTION = NODE_ENV === "production";
 
 /* ------------------------------------------------------------------ */
 /* Abstract store                                                     */
@@ -121,28 +119,46 @@ function hashIdentity(value) {
   return crypto.createHash("sha256").update(value).digest("hex").substring(0, 16);
 }
 
+function isProduction() {
+  return (process.env.NODE_ENV || "development") === "production";
+}
+
 function getDefaultStore() {
   if (defaultStore) return defaultStore;
 
   const redisUrl = process.env.REDIS_URL;
-  if (IS_PRODUCTION) {
+  if (isProduction()) {
     if (!redisUrl) {
       redisInitError = new Error("REDIS_URL not configured in production");
       throw redisInitError;
     }
     try {
       const Redis = require("ioredis");
-      redisClient = new Redis(redisUrl, {
+      const redisOpts = {
         connectTimeout: 5000,
         commandTimeout: 5000,
         lazyConnect: true,
         maxRetriesPerRequest: 1,
         enableOfflineQueue: false,
         lazyConnect: true,
-      });
+      };
+
+      // TLS support for Render managed Redis (rediss:// URL or REDIS_TLS=true)
+      const useTls =
+        String(redisUrl || "").startsWith("rediss://") ||
+        String(process.env.REDIS_TLS || "").toLowerCase() === "true";
+      if (useTls) {
+        redisOpts.tls = {
+          rejectUnauthorized:
+            String(process.env.REDIS_TLS_REJECT_UNAUTHORIZED || "true").toLowerCase() === "true",
+        };
+      }
+
+      redisClient = new Redis(redisUrl, redisOpts);
       redisClient.on("error", (err) => {
         redisReady = false;
-        console.error("[RateLimit] Redis error:", err.message);
+        // Never log the full error message — it may contain Redis credentials.
+        console.error("[RateLimit] Redis connection error");
       });
       redisClient.on("connect", () => {
         redisReady = true;
@@ -155,10 +171,10 @@ function getDefaultStore() {
         redisReady = false;
       });
       // Attempt connection but don't block startup on it.
-      redisClient.connect().catch((err) => {
+      redisClient.connect().catch(() => {
         redisReady = false;
-        redisInitError = err;
-        console.error("[RateLimit] Redis connect failed:", err.message);
+        redisInitError = new Error("Redis connection failed");
+        console.error("[RateLimit] Redis connection failed");
       });
       defaultStore = new RedisStore(redisClient);
     } catch (err) {
@@ -211,17 +227,11 @@ function createLimiter({ scope, max, windowMs, store }) {
     let storeRef = s;
     let err = null;
 
-    // Resolve default store lazily (allows Redis to be initialized after module load).
-    if (!storeRef) {
-      try {
-        storeRef = getDefaultStore();
-      } catch (e) {
-        err = e;
-      }
-    }
+    // Store resolved at factory creation (store || getDefaultStore()).
+    // In production, missing REDIS_URL throws here; errors surface as 503 in middleware.
 
-    // Production fail-closed: Redis unavailable ? 503.
-    if (IS_PRODUCTION && (!storeRef || err)) {
+    // Production fail-closed: Redis unavailable → 503.
+    if (isProduction() && (!storeRef || err)) {
       const initErr = err || getRedisInitError();
       if (!isRedisReady() || initErr) {
         return res.status(503).json({
@@ -251,7 +261,7 @@ function createLimiter({ scope, max, windowMs, store }) {
       result = await storeRef.increment(key, windowMs);
     } catch (e) {
       // Store error (e.g. Redis down).
-      if (IS_PRODUCTION) {
+      if (isProduction()) {
         return res.status(503).json({
           success: false,
           error: "service_unavailable",
@@ -348,13 +358,11 @@ function createCallbackLimiter({ scope, max, windowMs, ipMax, store }) {
       } catch (e) {
         // Redis error - LOG WARNING but fail OPEN for callbacks
         // Signature verification and payment verification remain mandatory
-        console.warn("[CallbackRateLimit] Redis unavailable, failing open:", {
+        console.warn("[CallbackRateLimit] Redis unavailable, failing open", {
           scope,
           label,
-          error: e.message,
-          ip: req.ip,
         });
-        return { allowed: true, count: 0, error: e.message };
+        return { allowed: true, count: 0, error: "redis_unavailable" };
       }
     }
 

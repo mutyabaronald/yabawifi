@@ -12,20 +12,11 @@ const routerRoutes = require("./routes/routers");
 // const airtelRoutes = require("./routes/airtel");
 // const admin = require("firebase-admin");
 const receiptRoutes = require("./routes/receiptRoutes");
-const customerWalletRoutes = require("./routes/customerWallet");
-const staffRoutes = require("./routes/staffRoutes");
-const regionRoutes = require("./routes/regionRoutes");
 const logoRoutes = require("./routes/logoUploadRoutes");
 const ownersRoutes = require("./routes/owners");
 const usersRoutes = require("./routes/users");
 const vouchersRoutes = require("./routes/vouchers");
 const hotspotsRoutes = require("./routes/hotspots");
-const communicationRoutes = require("./routes/communicationRoutes");
-const notificationRoutes = require("./routes/notificationRoutes");
-const notificationDeviceRoutes = require("./routes/notificationDeviceRoutes");
-const ownerCommunicationFactory = require("./routes/ownerCommunicationRoutes");
-const { db: appDb } = require("./firebase");
-const ownerCommunicationRoutes = ownerCommunicationFactory.createOwnerCommunicationRoutes(appDb);
 const loyaltyRoutes = require("./routes/loyalty");
 const ownerLoyaltyRoutes = require("./routes/ownerLoyalty");
 const reviewsRoutes = require("./routes/reviews");
@@ -76,7 +67,6 @@ const allowedOrigins = [
 ];
 
 const app = express();
-app.set("trust proxy", 1);
 const PORT = process.env.PORT || 5000;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
@@ -176,17 +166,10 @@ app.use("/api/logo", logoRoutes);
 app.use("/api/packages", packagesRoutes);
 app.use("/api/owners", ownersRoutes);
 app.use("/api/users", csrfProtection(db), usersRoutes);
-app.use("/api/wallet", customerWalletRoutes);
-app.use("/api/staff", staffRoutes);
-app.use("/api/regions", regionRoutes);
 app.use("/api/vouchers", vouchersRoutes);
 app.use("/api/routers", routerRoutes);
 app.use("/api", mtnRoutes);
 app.use("/api/hotspots", hotspotsRoutes);
-app.use("/api/communication", communicationRoutes);
-app.use("/api/notifications", notificationRoutes);
-app.use("/api/notifications/devices", notificationDeviceRoutes);
-app.use("/api/owner/communication", ownerCommunicationRoutes);
 
 app.use("/api/loyalty", loyaltyRoutes);
 app.use("/api/owner/loyalty", ownerLoyaltyRoutes);

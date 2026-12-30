@@ -1,11 +1,9 @@
+import { API_BASE_URL } from "./config/api";
 import { formatUGX } from "./components/currency";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "./contexts/ThemeContext";
 import ThemeToggle from "./components/ThemeToggle";
-import { db } from "./firebase";
-import { collection, query, where, orderBy, getDocs } from "firebase/firestore";
-
 function MyReceipts() {
   const navigate = useNavigate();
   const { isDark } = useTheme();
@@ -21,17 +19,13 @@ function MyReceipts() {
   useEffect(() => {
     const fetchReceipts = async () => {
       try {
-        const q = query(
-          collection(db, "receipts"),
-          where("phone", "==", phone),
-          orderBy("time", "desc")
-        );
-        const snapshot = await getDocs(q);
-        const list = snapshot.docs.map((doc) => doc.data());
+        const res = await fetch(`${API_BASE_URL}/api/receipts/mine`, { credentials: "include" });
+        const data = await res.json();
+        const list = data.receipts || [];
         setAllReceipts(list);
         setFilteredReceipts(list);
       } catch (err) {
-        console.error("❌ Error fetching receipts:", err);
+        console.error("Error fetching receipts:", err);
       }
     };
 

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import './MovingReviews.css';
@@ -18,12 +19,12 @@ const MovingReviews = ({ hotspotId }) => {
       setLoading(true);
       
       // Check if reviews are enabled for this hotspot
-      const hotspotResponse = await axios.get(`/api/hotspots/${hotspotId}`);
+      const hotspotResponse = await axios.get(`${API_BASE_URL}/api/hotspots/${hotspotId}`);
       const hotspot = hotspotResponse.data.hotspot;
       
       if (hotspot && hotspot.reviewsEnabled) {
         // Fetch reviews for this hotspot
-        const reviewsResponse = await axios.get(`/api/reviews/hotspot/${hotspotId}?limit=10`);
+        const reviewsResponse = await axios.get(`${API_BASE_URL}/api/reviews/hotspot/${hotspotId}?limit=10`);
         const reviewsData = reviewsResponse.data.reviews || [];
         
         // Filter for positive reviews (4-5 stars) and add some variety

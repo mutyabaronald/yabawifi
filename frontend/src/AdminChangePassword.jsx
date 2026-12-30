@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import { useState } from "react";
 import axios from "axios";
 
@@ -34,7 +35,7 @@ function AdminChangePassword() {
     setSubmitting(true);
     try {
       const ownerToken = localStorage.getItem('ownerToken');
-      const res = await axios.post("/api/owners/change-password", {
+      const res = await axios.post(`${API_BASE_URL}/api/owners/change-password`, {
         currentPassword,
           newPassword,
       }, { headers: { "Content-Type": "application/json", Authorization: `Bearer ${ownerToken || ''}` } });

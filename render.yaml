@@ -31,6 +31,11 @@ services:
     env: static
     buildCommand: cd frontend && npm install && npm run build
     staticPublishPath: ./frontend/dist
+    envVars:
+      # Must be available at build time (Vite substitutes import.meta.env.VITE_API_URL
+      # during `npm run build`), not merely at runtime on the static-site origin.
+      - key: VITE_API_URL
+        value: https://wifi-automation-backend.onrender.com
     routes:
       - type: rewrite
         source: /*

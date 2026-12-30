@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState } from "react";
 import axios from "axios";
 
@@ -33,7 +34,7 @@ export default function CiscoOnboardForm({ locations = [], onSuccess }) {
     }
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       let submitIp = ip;
       let submitPort = Number(sshPort) || 22;
 

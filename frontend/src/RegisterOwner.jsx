@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -38,7 +39,7 @@ function RegisterOwner() {
     try {
       // Register the new owner
       const registerResponse = await axios.post(
-        "http://localhost:5000/api/owners/register",
+        `${API_BASE_URL}/api/owners/register`,
         {
           ownerName,
           ownerPhone,
@@ -68,7 +69,7 @@ function RegisterOwner() {
 
           // Store session in database asynchronously (don't wait for it)
           axios
-            .post("http://localhost:5000/api/owners/login", {
+            .post(`${API_BASE_URL}/api/owners/login`, {
               phone: ownerPhone,
               password: password,
             })

@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import "./index.css";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { AuthProvider } from "./contexts/AuthContext";
 import Login from "./Login";
 import Packages from "./Packages";
 import Receipt from "./Receipt";
@@ -31,8 +32,9 @@ setupGlobalExtensionErrorHandlers();
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <ThemeProvider>
-      <BrowserRouter>
-        <ErrorBoundary
+      <AuthProvider>
+        <BrowserRouter>
+          <ErrorBoundary
           fallback={
             <div style={{ padding: 24 }}>
               Something went wrong. Please reload the page.
@@ -77,6 +79,7 @@ ReactDOM.createRoot(document.getElementById("root")).render(
           </Routes>
         </ErrorBoundary>
       </BrowserRouter>
+    </AuthProvider>
     </ThemeProvider>
   </React.StrictMode>
 );

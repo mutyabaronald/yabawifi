@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -419,20 +420,20 @@ function SuperDashboard() {
           auditRes,
           healthRes,
         ] = await Promise.all([
-          fetch("/api/super/kpis", { headers }).catch(() => null),
-          fetch("/api/super/owners", { headers }).catch(() => null),
-          fetch("/api/super/users", { headers }).catch(() => null),
-          fetch("/api/super/wallet", { headers }).catch(() => null),
-          fetch("/api/super/payout-account", { headers }).catch(() => null),
-          fetch("/api/super/reports", { headers }).catch(() => null),
-          fetch("/api/super/contact-info/manage", {
+          fetch(`${API_BASE_URL}/api/super/kpis`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/owners`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/users`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/wallet`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/payout-account`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/reports`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/contact-info/manage`, {
             headers: authHeaders,
           }).catch(() => null),
-          fetch("/api/super/settings", { headers }).catch(() => null),
-          fetch("/api/super/devices", { headers }).catch(() => null),
-          fetch("/api/super/alerts-settings", { headers }).catch(() => null),
-          fetch("/api/super/audit-logs", { headers }).catch(() => null),
-          fetch("/api/super/health", { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/settings`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/devices`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/alerts-settings`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/audit-logs`, { headers }).catch(() => null),
+          fetch(`${API_BASE_URL}/api/super/health`, { headers }).catch(() => null),
         ]);
 
         if (kpiRes && kpiRes.status === 401) throw new Error("Unauthorized");
@@ -543,7 +544,7 @@ function SuperDashboard() {
       const token = localStorage.getItem("superToken");
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const res = await fetch(
-        `/api/super/search?q=${encodeURIComponent(query)}`,
+        `${API_BASE_URL}/api/super/search?q=${encodeURIComponent(query)}`,
         { headers },
       );
       const data = await res.json();
@@ -557,7 +558,7 @@ function SuperDashboard() {
     try {
       const token = localStorage.getItem("superToken");
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(`/api/super/owners/${ownerId}/details`, {
+      const res = await fetch(`${API_BASE_URL}/api/super/owners/${ownerId}/details`, {
         headers,
       });
       const data = await res.json();
@@ -812,14 +813,14 @@ function SuperDashboard() {
 
     const createOwner = async () => {
       try {
-        const res = await fetch("/api/super/owners", {
+        const res = await fetch(`${API_BASE_URL}/api/super/owners`, {
           method: "POST",
           headers,
           body: JSON.stringify(newOwner),
         });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.message || "Failed");
-        const ownersRes = await fetch("/api/super/owners", { headers });
+        const ownersRes = await fetch(`${API_BASE_URL}/api/super/owners`, { headers });
         const ownersJson = await ownersRes.json();
         setAccounts((prev) => ({ ...prev, owners: ownersJson.owners || [] }));
         setNewOwner({
@@ -835,14 +836,14 @@ function SuperDashboard() {
 
     const suspendOwner = async (ownerId, suspended) => {
       try {
-        const res = await fetch(`/api/super/owners/${ownerId}/suspend`, {
+        const res = await fetch(`${API_BASE_URL}/api/super/owners/${ownerId}/suspend`, {
           method: "POST",
           headers,
           body: JSON.stringify({ suspended }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.message || "Failed");
-        const ownersRes = await fetch("/api/super/owners", { headers });
+        const ownersRes = await fetch(`${API_BASE_URL}/api/super/owners`, { headers });
         const ownersJson = await ownersRes.json();
         setAccounts((prev) => ({ ...prev, owners: ownersJson.owners || [] }));
       } catch (e) {
@@ -853,13 +854,13 @@ function SuperDashboard() {
     const deleteOwner = async (ownerId) => {
       try {
         if (!window.confirm("Delete owner? This is a soft delete.")) return;
-        const res = await fetch(`/api/super/owners/${ownerId}`, {
+        const res = await fetch(`${API_BASE_URL}/api/super/owners/${ownerId}`, {
           method: "DELETE",
           headers,
         });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.message || "Failed");
-        const ownersRes = await fetch("/api/super/owners", { headers });
+        const ownersRes = await fetch(`${API_BASE_URL}/api/super/owners`, { headers });
         const ownersJson = await ownersRes.json();
         setAccounts((prev) => ({ ...prev, owners: ownersJson.owners || [] }));
       } catch (e) {
@@ -997,7 +998,7 @@ function SuperDashboard() {
                           ? { Authorization: `Bearer ${token}` }
                           : {};
                         const sitesRes = await fetch(
-                          `/api/super/sites/${o.id}`,
+                          `${API_BASE_URL}/api/super/sites/${o.id}`,
                           { headers },
                         );
                       const sitesJson = await sitesRes.json();
@@ -1096,7 +1097,7 @@ function SuperDashboard() {
                         }
                       : { "Content-Type": "application/json" };
                     const res = await fetch(
-                      `/api/super/sites/${selectedOwner.id}`,
+                      `${API_BASE_URL}/api/super/sites/${selectedOwner.id}`,
                       {
                         method: "POST",
                         headers,
@@ -1114,7 +1115,7 @@ function SuperDashboard() {
                     });
                   // reload sites
                     const sitesRes = await fetch(
-                      `/api/super/sites/${selectedOwner.id}`,
+                      `${API_BASE_URL}/api/super/sites/${selectedOwner.id}`,
                       { headers },
                     );
                   const sitesJson = await sitesRes.json();
@@ -1232,7 +1233,7 @@ function SuperDashboard() {
     const saveSettings = async () => {
       try {
         const body = { commissionRate, defaultPackages, businessRules };
-        const res = await fetch("/api/super/settings", {
+        const res = await fetch(`${API_BASE_URL}/api/super/settings`, {
           method: "POST",
           headers,
           body: JSON.stringify(body),
@@ -1409,7 +1410,7 @@ function SuperDashboard() {
 
     const savePayout = async () => {
       try {
-        const res = await fetch("/api/super/payout-account", {
+        const res = await fetch(`${API_BASE_URL}/api/super/payout-account`, {
           method: "POST",
           headers,
           body: JSON.stringify(payoutAccount),
@@ -1657,7 +1658,7 @@ function SuperDashboard() {
                 Recent Splits
               </h3>
               <a
-                href="/api/super/reports/export/csv"
+                href={`${API_BASE_URL}/api/super/reports/export/csv`}
                 className="yaba-btn yaba-btn--secondary"
                 style={{
                   padding: "8px 16px",
@@ -1732,7 +1733,7 @@ function SuperDashboard() {
     const saveContact = async () => {
       try {
         setSavingContact(true);
-        const res = await fetch("/api/super/contact-info/manage", {
+        const res = await fetch(`${API_BASE_URL}/api/super/contact-info/manage`, {
           method: "POST",
           headers,
           body: JSON.stringify(contactInfo),
@@ -1802,7 +1803,7 @@ function SuperDashboard() {
 
     const saveAlerts = async () => {
       try {
-        const res = await fetch("/api/super/alerts-settings", {
+        const res = await fetch(`${API_BASE_URL}/api/super/alerts-settings`, {
           method: "POST",
           headers,
           body: JSON.stringify(alertsSettings),

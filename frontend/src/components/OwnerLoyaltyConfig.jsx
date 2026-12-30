@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 
 const OwnerLoyaltyConfig = ({ hotspotId, ownerId }) => {
@@ -25,7 +26,7 @@ const OwnerLoyaltyConfig = ({ hotspotId, ownerId }) => {
   const fetchLoyaltyConfig = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/owner/loyalty/hotspots/${hotspotId}/config`);
+      const response = await fetch(`${API_BASE_URL}/api/owner/loyalty/hotspots/${hotspotId}/config`);
       
       if (response.ok) {
         const data = await response.json();
@@ -46,7 +47,7 @@ const OwnerLoyaltyConfig = ({ hotspotId, ownerId }) => {
       setSaving(true);
       setMessage('');
       
-      const response = await fetch(`/api/owner/loyalty/hotspots/${hotspotId}/config`, {
+      const response = await fetch(`${API_BASE_URL}/api/owner/loyalty/hotspots/${hotspotId}/config`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

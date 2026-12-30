@@ -1,6 +1,8 @@
+import { API_BASE_URL } from "./config/api";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import MovingReviews from "./components/MovingReviews";
+import LegalFooter from "./components/LegalFooter";
 
 function Login() {
   const navigate = useNavigate();
@@ -72,7 +74,7 @@ function Login() {
       if (!routerId) return;
       try {
         const res = await fetch(
-          `/api/routers/${encodeURIComponent(routerId)}/portal-branding`,
+          `${API_BASE_URL}/api/routers/${encodeURIComponent(routerId)}/portal-branding`,
         );
         if (res.ok) {
           const json = await res.json();
@@ -111,7 +113,7 @@ function Login() {
       setCheckingHotspot(true);
       setCanLogin(false);
       setHotspotMessage("Checking hotspot connection…");
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const customProbe = import.meta.env.VITE_HOTSPOT_PING_URL;
       const probes = [
         customProbe,
@@ -170,7 +172,7 @@ function Login() {
           setUserLocation({ lat: userLat, lng: userLng });
 
           // Get hotspot location
-          const hotspotResponse = await fetch(`/api/hotspots/${hotspotId}`);
+          const hotspotResponse = await fetch(`${API_BASE_URL}/api/hotspots/${hotspotId}`);
           const hotspotData = await hotspotResponse.json();
 
           if (hotspotData.hotspot && hotspotData.hotspot.location) {
@@ -232,7 +234,7 @@ function Login() {
       // Use backend API instead of direct Firebase access
       const response = await fetchWithTimeout(
         `${
-          import.meta.env.VITE_API_URL || "http://localhost:5000"
+          API_BASE_URL
         }/api/users/auth`,
         {
           method: "POST",
@@ -323,7 +325,7 @@ function Login() {
     try {
       setForgotLoading(true);
       setForgotMessage("");
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/users/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -744,6 +746,8 @@ function Login() {
             />
           </div>
         </div>
+
+        <LegalFooter />
       </div>
     </div>
   );

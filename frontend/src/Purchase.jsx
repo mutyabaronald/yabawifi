@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import MTNPaymentForm from "./components/MTNPaymentForm";
@@ -24,13 +25,13 @@ export default function Purchase() {
     const fetchData = async () => {
       try {
         if (routerId) {
-          const pkgRes = await fetch(`/api/routers/${encodeURIComponent(routerId)}/packages`);
+          const pkgRes = await fetch(`${API_BASE_URL}/api/routers/${encodeURIComponent(routerId)}/packages`);
           if (pkgRes.ok) {
             const json = await pkgRes.json();
             setOwnerId(json.ownerId);
             setPackages(json.packages || []);
           }
-          const brandRes = await fetch(`/api/routers/${encodeURIComponent(routerId)}/portal-branding`);
+          const brandRes = await fetch(`${API_BASE_URL}/api/routers/${encodeURIComponent(routerId)}/portal-branding`);
           if (brandRes.ok) {
             const brand = await brandRes.json();
             setLogo(brand.logoUrl || "");
@@ -40,8 +41,8 @@ export default function Purchase() {
         }
         if (ownerId) {
           const [pkgRes, ownerRes] = await Promise.all([
-            fetch(`/api/packages/${encodeURIComponent(ownerId)}`),
-            fetch(`/api/owners/logo/${encodeURIComponent(ownerId)}`),
+            fetch(`${API_BASE_URL}/api/packages/${encodeURIComponent(ownerId)}`),
+            fetch(`${API_BASE_URL}/api/owners/logo/${encodeURIComponent(ownerId)}`),
           ]);
           if (pkgRes.ok) setPackages(await pkgRes.json());
           if (ownerRes.ok) {

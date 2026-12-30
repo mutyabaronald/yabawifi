@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState } from 'react';
 
 const ReviewPopup = ({ 
@@ -26,7 +27,7 @@ const ReviewPopup = ({
       setSubmitting(true);
       setMessage('');
 
-      const response = await fetch(`/api/reviews/hotspots/${hotspotId}/reviews`, {
+      const response = await fetch(`${API_BASE_URL}/api/reviews/hotspots/${hotspotId}/reviews`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

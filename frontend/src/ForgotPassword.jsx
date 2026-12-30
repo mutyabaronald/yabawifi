@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import React, { useEffect, useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { useNavigate } from "react-router-dom";
@@ -65,7 +66,7 @@ export default function ForgotPassword() {
     }
     try {
       setOtpSending(true);
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/users/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -95,7 +96,7 @@ export default function ForgotPassword() {
     }
     try {
       setOtpVerifying(true);
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/users/verify-reset-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -130,7 +131,7 @@ export default function ForgotPassword() {
     }
     try {
       setUpdatingPassword(true);
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/users/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import { useState } from "react";
 import axios from "axios";
 
@@ -14,7 +15,7 @@ function CreatePackage({ ownerId }) {
     if (!name || !price) return setMessage("❌ Name and price are required");
 
     try {
-      const res = await axios.post("http://localhost:5000/api/packages/create", {
+      const res = await axios.post(`${API_BASE_URL}/api/packages/create`, {
         packageName: name,
         price: Number(price),
         status,

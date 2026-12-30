@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import "./AdminLogin.css";
@@ -48,7 +49,7 @@ function AdminLogin() {
     const fetchData = async () => {
       try {
         console.log("Fetching data from API...");
-        const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+        const apiBase = API_BASE_URL;
         const [reviewsRes, usersRes, contactRes] = await Promise.all([
           fetch(`${apiBase}/api/statistics/reviews`, {
             headers: {
@@ -135,7 +136,7 @@ function AdminLogin() {
     try {
       console.log("Attempting login with phone:", phone);
 
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/owners/login`, {
         method: "POST",
         headers: {
@@ -200,7 +201,7 @@ function AdminLogin() {
     try {
       setForgotLoading(true);
       setForgotMessage("");
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/owners/forgot-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

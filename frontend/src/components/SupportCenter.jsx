@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 
@@ -28,7 +29,7 @@ const SupportCenter = ({ ownerId, ownerInfo, userPhone }) => {
     if (!ownerId) return;
     const fetchSettings = async () => {
       try {
-        const res = await axios.get(`/api/owners/${ownerId}/support-settings`);
+        const res = await axios.get(`${API_BASE_URL}/api/owners/${ownerId}/support-settings`);
         if (res.data?.settings) {
           setSettings(res.data.settings);
           // Only set FAQs if the owner has actually created them
@@ -51,7 +52,7 @@ const SupportCenter = ({ ownerId, ownerInfo, userPhone }) => {
     if (!userPhone) return;
     try {
       setLoadingRequests(true);
-      const res = await axios.get(`/api/support/my`, { params: { userPhone } });
+      const res = await axios.get(`${API_BASE_URL}/api/support/my`, { params: { userPhone } });
       setMyRequests(res.data?.requests || []);
     } catch {
       setMyRequests([]);
@@ -67,7 +68,7 @@ const SupportCenter = ({ ownerId, ownerInfo, userPhone }) => {
     setSubmitting(true);
     setSubmitMsg('');
     try {
-      await axios.post(`/api/support/submit`, {
+      await axios.post(`${API_BASE_URL}/api/support/submit`, {
         ownerId,
         category: selectedCategory,
         issue,

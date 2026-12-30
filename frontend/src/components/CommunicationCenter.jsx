@@ -1,17 +1,5 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { db } from "../firebase";
-import {
-  addDoc,
-  collection,
-  doc,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-  limit,
-} from "firebase/firestore";
 import { useTheme } from "../contexts/ThemeContext";
 
 function MetricCard({ title, value, accent }) {
@@ -53,125 +41,94 @@ export default function CommunicationCenter({ ownerId }) {
   // Subscribe to notifications
   useEffect(() => {
     if (!ownerId) return;
-    const q = query(
-      collection(db, "admin_notifications"),
-      where("ownerId", "==", ownerId),
-      orderBy("createdAt", "desc"),
-      limit(50)
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setNotifications(list);
-    });
-    return () => unsub();
+    const token = localStorage.getItem("ownerToken");
+    fetch(`${API_BASE_URL}/api/owner/communication/notifications`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => setNotifications(d.notifications || []))
+      .catch(() => setNotifications([]));
   }, [ownerId]);
 
   // Subscribe to conversations
   useEffect(() => {
     if (!ownerId) return;
-    const q = query(
-      collection(db, "conversations"),
-      where("ownerId", "==", ownerId),
-      orderBy("lastMessageAt", "desc"),
-      limit(100)
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setConversations(list);
-      if (!selectedConversationId && list.length > 0) {
-        setSelectedConversationId(list[0].id);
-      }
-    });
-    return () => unsub();
+    const token = localStorage.getItem("ownerToken");
+    fetch(`${API_BASE_URL}/api/owner/communication/conversations`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => {
+        const list = d.conversations || [];
+        setConversations(list);
+        if (!selectedConversationId && list.length > 0) setSelectedConversationId(list[0].id);
+      })
+      .catch(() => setConversations([]));
   }, [ownerId]);
 
   // Subscribe to messages of selected conversation
   useEffect(() => {
     if (!selectedConversationId) return;
-    const q = query(
-      collection(db, "messages"),
-      where("conversationId", "==", selectedConversationId),
-      orderBy("createdAt", "asc"),
-      limit(500)
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      setMessages(list);
-      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
-    });
-    return () => unsub();
+    const token = localStorage.getItem("ownerToken");
+    fetch(`${API_BASE_URL}/api/owner/communication/messages?conversationId=${selectedConversationId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => {
+        setMessages(d.messages || []);
+        setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
+      })
+      .catch(() => setMessages([]));
   }, [selectedConversationId]);
 
   const sendMessage = async () => {
     const trimmed = messageInput.trim();
     if (!trimmed || !selectedConversationId || !ownerId) return;
-    const conv = conversations.find((c) => c.id === selectedConversationId);
-    await addDoc(collection(db, "messages"), {
-      conversationId: selectedConversationId,
-      ownerId,
-      to: conv?.userPhone || null,
-      from: "owner",
-      body: trimmed,
-      createdAt: serverTimestamp(),
-      kind: "chat",
+    const token = localStorage.getItem("ownerToken");
+    await fetch(`${API_BASE_URL}/api/owner/communication/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ conversationId: selectedConversationId, body: trimmed }),
     });
-    await updateDoc(doc(db, "conversations", selectedConversationId), {
-      lastMessage: trimmed,
-      lastMessageAt: serverTimestamp(),
-      lastSender: "owner",
-    });
+    const r = await fetch(`${API_BASE_URL}/api/owner/communication/messages?conversationId=${selectedConversationId}`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = await r.json();
+    setMessages(d.messages || []);
     setMessageInput("");
   };
 
   const markNotificationRead = async (notif) => {
     try {
       if (!notif?.id) return;
-      await updateDoc(doc(db, "admin_notifications", notif.id), { isRead: true });
+      const token = localStorage.getItem("ownerToken");
+      await fetch(`${API_BASE_URL}/api/owner/communication/notifications/${notif.id}/read`, { method: "PATCH", headers: { Authorization: `Bearer ${token}` } });
     } catch {}
   };
 
   const queueBulkSms = async () => {
-    const text = smsMessage.trim();
-    if (!text || !ownerId) return;
-    await addDoc(collection(db, "sms_queue"), {
-      ownerId,
-      message: text,
-      status: "queued",
-      createdAt: serverTimestamp(),
-    });
-    setSmsMessage("");
+    alert("SMS queueing is managed by authorised staff only.");
   };
 
   const createBroadcast = async () => {
-    if (!broadcastTitle.trim() || !broadcastBody.trim() || !ownerId) return;
-    await addDoc(collection(db, "broadcasts"), {
-      ownerId,
-      title: broadcastTitle.trim(),
-      body: broadcastBody.trim(),
-      scope: broadcastScope,
-      createdAt: serverTimestamp(),
-    });
-    setBroadcastTitle("");
-    setBroadcastBody("");
+    alert("Broadcast creation is managed by authorised staff only.");
   };
 
   const saveSettings = async () => {
     try {
-      await updateDoc(doc(db, "owner_comm_settings", ownerId), {
-        autoReplyEnabled,
-        autoReplyText,
-        updatedAt: serverTimestamp(),
+      const token = localStorage.getItem("ownerToken");
+      await fetch(`${API_BASE_URL}/api/owner/communication/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ autoReplyEnabled, autoReplyText }),
       });
-    } catch {
-      // If doc doesn't exist yet, create with addDoc via a temp collection ref
-      await addDoc(collection(db, "owner_comm_settings_placeholder"), {
-        ownerId,
-        autoReplyEnabled,
-        autoReplyText,
-        createdAt: serverTimestamp(),
-      });
-    }
+    } catch {}
   };
+
+  useEffect(() => {
+    if (!ownerId) return;
+    const token = localStorage.getItem("ownerToken");
+    fetch(`${API_BASE_URL}/api/owner/communication/settings`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => r.json())
+      .then((d) => {
+        const st = d.settings || {};
+        if (typeof st.autoReplyEnabled !== "undefined") setAutoReplyEnabled(!!st.autoReplyEnabled);
+        if (typeof st.autoReplyText !== "undefined") setAutoReplyText(st.autoReplyText);
+      })
+      .catch(() => {});
+  }, [ownerId]);
 
   const styles = {
     tabs: {

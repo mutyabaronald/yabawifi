@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -20,7 +21,7 @@ const UserReviewsHistory = ({ userPhone, currentHotspotId }) => {
   const fetchUserReviews = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/reviews/users/${userPhone}/reviews`);
+      const response = await fetch(`${API_BASE_URL}/api/reviews/users/${userPhone}/reviews`);
       const result = await response.json();
       
       if (result.success) {

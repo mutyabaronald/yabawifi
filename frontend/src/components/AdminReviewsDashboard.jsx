@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 
 const AdminReviewsDashboard = ({ hotspotId, ownerId }) => {
@@ -22,7 +23,7 @@ const AdminReviewsDashboard = ({ hotspotId, ownerId }) => {
   const fetchReviews = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/reviews/hotspots/${hotspotId}/reviews/admin?ownerId=${ownerId}`);
+      const response = await fetch(`${API_BASE_URL}/api/reviews/hotspots/${hotspotId}/reviews/admin?ownerId=${ownerId}`);
       const result = await response.json();
       
       if (result.success) {
@@ -41,7 +42,7 @@ const AdminReviewsDashboard = ({ hotspotId, ownerId }) => {
 
   const fetchStats = async () => {
     try {
-      const response = await fetch(`/api/reviews/hotspots/${hotspotId}/stats?ownerId=${ownerId}`);
+      const response = await fetch(`${API_BASE_URL}/api/reviews/hotspots/${hotspotId}/stats?ownerId=${ownerId}`);
       const result = await response.json();
       
       if (result.success) {
@@ -54,7 +55,7 @@ const AdminReviewsDashboard = ({ hotspotId, ownerId }) => {
 
   const handleToggleReviews = async () => {
     try {
-      const response = await fetch(`/api/reviews/hotspots/${hotspotId}/reviews/toggle`, {
+      const response = await fetch(`${API_BASE_URL}/api/reviews/hotspots/${hotspotId}/reviews/toggle`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -85,7 +86,7 @@ const AdminReviewsDashboard = ({ hotspotId, ownerId }) => {
 
     try {
       setSubmittingReply(true);
-      const response = await fetch(`/api/reviews/reviews/${reviewId}/reply`, {
+      const response = await fetch(`${API_BASE_URL}/api/reviews/reviews/${reviewId}/reply`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

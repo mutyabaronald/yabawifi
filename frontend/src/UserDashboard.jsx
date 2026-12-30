@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -14,6 +15,7 @@ import LoyaltyProgram from "./components/LoyaltyProgram";
 import UserReviewsHistory from "./components/UserReviewsHistory";
 import RoamingUsage from "./components/RoamingUsage";
 import SupportCenter from "./components/SupportCenter";
+import { WalletDashboard } from "./components/Wallet";
 import { useTheme } from "./contexts/ThemeContext";
 import ThemeToggle from "./components/ThemeToggle";
 
@@ -123,7 +125,7 @@ function UserDashboard() {
           L.marker([latitude, longitude], { title: "You are here" }).addTo(map);
           try {
             const res = await axios.get(
-              `/api/hotspots/nearby?lat=${latitude}&lng=${longitude}&radiusKm=3`
+              `${API_BASE_URL}/api/hotspots/nearby?lat=${latitude}&lng=${longitude}&radiusKm=3`
             );
             const hs = (res.data?.hotspots || []).slice(0, 5);
             hs.forEach((h) => {
@@ -187,7 +189,7 @@ function UserDashboard() {
 
     const fetchLoyaltyBalances = async () => {
       try {
-        const response = await axios.get(`/api/users/${userPhone}/loyalty`);
+        const response = await axios.get(`${API_BASE_URL}/api/users/${userPhone}/loyalty`);
         setLoyaltyBalances(response.data || []);
 
         // Find loyalty for current hotspot if we have a hotspot context
@@ -217,7 +219,7 @@ function UserDashboard() {
     const fetchLoyaltyRewards = async () => {
       try {
         const response = await axios.get(
-          `/api/packages/loyalty-rewards/${currentSession.packageHotspotId}`
+          `${API_BASE_URL}/api/packages/loyalty-rewards/${currentSession.packageHotspotId}`
         );
         setAvailableLoyaltyRewards(response.data || []);
       } catch (error) {
@@ -247,7 +249,7 @@ function UserDashboard() {
       try {
         // Try fetching owner branding by owner/hotspot id
         const res = await axios.get(
-          `/api/owners/logo/${currentSession.packageHotspotId}`
+          `${API_BASE_URL}/api/owners/logo/${currentSession.packageHotspotId}`
         );
         setOwnerInfo({
           ownerName: res.data?.ownerName || "",
@@ -261,7 +263,7 @@ function UserDashboard() {
         try {
           // Fallback: fetch via hotspot details then derive owner branding if provided
           const hs = await axios.get(
-            `/api/hotspots/${currentSession.packageHotspotId}`
+            `${API_BASE_URL}/api/hotspots/${currentSession.packageHotspotId}`
           );
           const branding = hs.data || {};
           setOwnerInfo({
@@ -293,7 +295,7 @@ function UserDashboard() {
     try {
       // Get current active packages/sessions
       const response = await axios.get(
-        `/api/users/${userPhone}/active-packages`
+        `${API_BASE_URL}/api/users/${userPhone}/active-packages`
       );
       const activePackages = response.data || [];
 
@@ -344,7 +346,7 @@ function UserDashboard() {
   const fetchRoamingUsage = async () => {
     if (!userPhone) return;
     try {
-      const res = await axios.get(`/api/users/${userPhone}/roaming-usage`);
+      const res = await axios.get(`${API_BASE_URL}/api/users/${userPhone}/roaming-usage`);
       setRoamingUsage(res.data || null);
     } catch (err) {
       console.error("Error fetching roaming usage:", err);
@@ -359,13 +361,13 @@ function UserDashboard() {
       // Fetch user transactions and active packages
       const [transactionsRes, packagesRes, loyaltyRes] = await Promise.all([
         axios
-          .get(`/api/users/${phone}/transactions`)
+          .get(`${API_BASE_URL}/api/users/${phone}/transactions`)
           .catch(() => ({ data: [] })),
         axios
-          .get(`/api/users/${phone}/active-packages`)
+          .get(`${API_BASE_URL}/api/users/${phone}/active-packages`)
           .catch(() => ({ data: [] })),
         axios
-          .get(`/api/users/${phone}/loyalty`)
+          .get(`${API_BASE_URL}/api/users/${phone}/loyalty`)
           .catch(() => ({ data: { points: 0 } })),
       ]);
 
@@ -399,7 +401,7 @@ function UserDashboard() {
         if (lastTransaction.ownerId) {
           try {
             const ownerRes = await axios.get(
-              `/api/owners/logo/${lastTransaction.ownerId}`
+              `${API_BASE_URL}/api/owners/logo/${lastTransaction.ownerId}`
             );
             setOwnerInfo({
               ownerName: ownerRes.data.ownerName || "",
@@ -414,7 +416,7 @@ function UserDashboard() {
             });
             setOwnerId(lastTransaction.ownerId);
             try {
-              const notifRes = await axios.get(`/api/owner/notifications`, {
+              const notifRes = await axios.get(`${API_BASE_URL}/api/owner/notifications`, {
                 params: { ownerId: lastTransaction.ownerId },
               });
               const notifications = Array.isArray(notifRes.data?.notifications)
@@ -494,7 +496,7 @@ function UserDashboard() {
 
     try {
       const response = await axios.post(
-        `/api/users/${userPhone}/loyalty/redeem`,
+        `${API_BASE_URL}/api/users/${userPhone}/loyalty/redeem`,
         {
           points: pointsRequired,
           packageName:
@@ -544,7 +546,7 @@ function UserDashboard() {
 
     try {
       const response = await axios.post(
-        `/api/users/${userPhone}/loyalty/${currentSession.packageHotspotId}/redeem`,
+        `${API_BASE_URL}/api/users/${userPhone}/loyalty/${currentSession.packageHotspotId}/redeem`,
         {
           rewardPackageId: rewardPackageId,
         }
@@ -572,7 +574,7 @@ function UserDashboard() {
 
         // Refresh loyalty balances
         const loyaltyResponse = await axios.get(
-          `/api/users/${userPhone}/loyalty`
+          `${API_BASE_URL}/api/users/${userPhone}/loyalty`
         );
         setLoyaltyBalances(loyaltyResponse.data || []);
 
@@ -994,11 +996,11 @@ function UserDashboard() {
             )}
           </button>
 
-          <button
-            className="yaba-card"
-            style={{
-              ...styles.sidebarItem,
-              ...(activeTab === "loyalty" ? styles.sidebarItemActive : {}),
+<button
+              className="yaba-card"
+              style={{
+                ...styles.sidebarItem,
+                ...(activeTab === "loyalty" ? styles.sidebarItemActive : {}),
                 color: isDarkMode ? "#e5e7eb" : "#374151",
                 background: isDarkMode
                   ? "var(--surface-gradient)"
@@ -1035,6 +1037,52 @@ function UserDashboard() {
                     }}
                   >
                     Rewards & points
+                  </span>
+                </div>
+              )}
+            </button>
+
+            <button
+              className="yaba-card"
+              style={{
+                ...styles.sidebarItem,
+                ...(activeTab === "wallet" ? styles.sidebarItemActive : {}),
+                color: isDarkMode ? "#e5e7eb" : "#374151",
+                background: isDarkMode
+                  ? "var(--surface-gradient)"
+                  : "var(--surface)",
+                border: isDarkMode
+                  ? "1px solid var(--stroke)"
+                  : "1px solid #e2e8f0",
+                borderRadius: 12,
+                margin: "4px 8px",
+                boxShadow: isDarkMode
+                  ? "0 8px 24px rgba(0,0,0,0.45)"
+                  : "0 4px 12px rgba(0,0,0,0.12)",
+              }}
+              onClick={() => {
+                setActiveTab("wallet");
+                setSidebarOpen(false);
+              }}
+            >
+              <span style={styles.itemIcon}>💰</span>
+              {(!isDesktop || sidebarExpanded) && (
+                <div style={styles.itemContent}>
+                  <span
+                    style={{
+                      ...styles.itemLabel,
+                      color: isDarkMode ? "var(--n2)" : "var(--n11)",
+                    }}
+                  >
+                    Wallet
+                  </span>
+                  <span
+                    style={{
+                      ...styles.itemDescription,
+                      color: isDarkMode ? "var(--n8)" : "var(--n9)",
+                    }}
+                  >
+                    Balance, deposits & withdrawals
                   </span>
                 </div>
               )}
@@ -1407,6 +1455,12 @@ function UserDashboard() {
               userPhone={userPhone}
               currentHotspotId={currentSession.packageHotspotId || ownerId}
             />
+          </div>
+        )}
+
+        {activeTab === "wallet" && (
+          <div style={styles.section}>
+            <WalletDashboard />
           </div>
         )}
 

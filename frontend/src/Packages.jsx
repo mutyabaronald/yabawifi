@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import React, { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -65,7 +66,7 @@ export default function Packages() {
         if (routerId) params.append("routerId", routerId);
         if (hostname && hostname !== "localhost") params.append("hostname", hostname);
         
-        const detectRes = await fetch(`/api/routers/detect-owner?${params.toString()}`);
+        const detectRes = await fetch(`${API_BASE_URL}/api/routers/detect-owner?${params.toString()}`);
         
         if (detectRes.ok) {
           const detectData = await detectRes.json();
@@ -82,13 +83,13 @@ export default function Packages() {
         // Fallback: if routerId present, resolve via backend
         if (routerId) {
           try {
-            const res = await fetch(`/api/routers/${encodeURIComponent(routerId)}/packages`);
+            const res = await fetch(`${API_BASE_URL}/api/routers/${encodeURIComponent(routerId)}/packages`);
             if (res.ok) {
               const json = await res.json();
               setOwnerId(json.ownerId);
               setPackages(json.packages || []);
             }
-            const brandRes = await fetch(`/api/routers/${encodeURIComponent(routerId)}/portal-branding`);
+            const brandRes = await fetch(`${API_BASE_URL}/api/routers/${encodeURIComponent(routerId)}/portal-branding`);
             if (brandRes.ok) {
               const brand = await brandRes.json();
               setLogo(brand.logoUrl || "");
@@ -133,7 +134,7 @@ export default function Packages() {
 
       try {
         setLoading(true);
-        const res = await fetch(`/api/packages?ownerId=${encodeURIComponent(ownerId)}&status=launched`);
+        const res = await fetch(`${API_BASE_URL}/api/packages?ownerId=${encodeURIComponent(ownerId)}&status=launched`);
         if (res.ok) {
           const packagesData = await res.json();
           // Filter only WiFi packages (not loyalty rewards)
@@ -142,7 +143,7 @@ export default function Packages() {
           if (routerId) {
             const enriched = await Promise.all(wifiPackages.map(async (pkg) => {
               try {
-                const priceRes = await fetch(`/api/packages/${encodeURIComponent(ownerId)}/${encodeURIComponent(routerId)}/${encodeURIComponent(pkg.id)}/price`);
+                const priceRes = await fetch(`${API_BASE_URL}/api/packages/${encodeURIComponent(ownerId)}/${encodeURIComponent(routerId)}/${encodeURIComponent(pkg.id)}/price`);
                 if (priceRes.ok) {
                   const p = await priceRes.json();
                   return { ...pkg, basePrice: p.basePrice, finalPrice: p.finalPrice, discount: p.discount };
@@ -173,7 +174,7 @@ export default function Packages() {
       if (!ownerId) return;
 
       try {
-        const res = await fetch(`/api/statistics/best-selling-packages/${encodeURIComponent(ownerId)}`);
+        const res = await fetch(`${API_BASE_URL}/api/statistics/best-selling-packages/${encodeURIComponent(ownerId)}`);
         if (res.ok) {
           const data = await res.json();
           if (data.bestSellingPackage) {
@@ -204,7 +205,7 @@ export default function Packages() {
       if (!ownerId) return;
 
       try {
-        const res = await fetch(`/api/owners/logo/${encodeURIComponent(ownerId)}`);
+        const res = await fetch(`${API_BASE_URL}/api/owners/logo/${encodeURIComponent(ownerId)}`);
         if (res.ok) {
           const owner = await res.json();
           setLogo(owner.logoUrl || "");
@@ -229,7 +230,7 @@ export default function Packages() {
 
     try {
       setVoucherMessage("Processing...");
-      const res = await fetch("/api/vouchers/redeem", {
+      const res = await fetch(`${API_BASE_URL}/api/vouchers/redeem`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -272,7 +273,7 @@ export default function Packages() {
 
       // If discount makes it free (0 UGX) or voucher type is free_access, redeem instead of charging
       if (appliedVoucher && (amountToCharge <= 0)) {
-        const res = await fetch('/api/vouchers/redeem', {
+        const res = await fetch(`${API_BASE_URL}/api/vouchers/redeem`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ voucherCode: appliedVoucher.code, phone: userPhone, ownerId })
@@ -297,7 +298,7 @@ export default function Packages() {
       }
 
       // Initiate mobile money payment with discounted amount
-      const response = await axios.post("/api/pay/mtn", {
+      const response = await axios.post(`${API_BASE_URL}/api/pay/mtn`, {
         phone: userPhone,
         amount: amountToCharge,
         packageName: selectedPackage.packageName || selectedPackage.name,
@@ -345,7 +346,7 @@ export default function Packages() {
         packagePrice: selectedPackage.price,
         phone: localStorage.getItem('phone') || ''
       };
-      const res = await fetch(`/api/vouchers/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await fetch(`${API_BASE_URL}/api/vouchers/apply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json();
       if (!data.success) {
         setVoucherApplyMsg("Invalid voucher code");

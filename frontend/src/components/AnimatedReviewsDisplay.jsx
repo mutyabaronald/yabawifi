@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 
 const AnimatedReviewsDisplay = ({ hotspotId }) => {
@@ -24,7 +25,7 @@ const AnimatedReviewsDisplay = ({ hotspotId }) => {
   const fetchPublicReviews = async () => {
     try {
       setLoading(true);
-      const response = await fetch(`/api/reviews/hotspots/${hotspotId}/reviews/public`);
+      const response = await fetch(`${API_BASE_URL}/api/reviews/hotspots/${hotspotId}/reviews/public`);
       const result = await response.json();
       
       if (result.success) {

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import { formatUGX } from "../components/currency";
 import React, { useEffect, useState } from "react";
 import axios from "axios";
@@ -76,7 +77,7 @@ export default function HotspotsMap() {
 				map.setView([latitude, longitude], 14);
 			}
 			
-			const res = await axios.get(`/api/hotspots/nearby?lat=${latitude}&lng=${longitude}&radiusKm=5`);
+			const res = await axios.get(`${API_BASE_URL}/api/hotspots/nearby?lat=${latitude}&lng=${longitude}&radiusKm=5`);
 			if (res.data.success) {
 				setHotspots(res.data.hotspots || []);
 				setSorted(res.data.hotspots || []);
@@ -206,7 +207,7 @@ export default function HotspotsMap() {
 		if (!userPhone || !hotspot.originalData) return null;
 		
 		try {
-			const response = await axios.get(`/api/users/${userPhone}/session-status/${hotspot.originalData.id}`);
+			const response = await axios.get(`${API_BASE_URL}/api/users/${userPhone}/session-status/${hotspot.originalData.id}`);
 			return response.data;
 		} catch (error) {
 			console.error("Error checking session status:", error);

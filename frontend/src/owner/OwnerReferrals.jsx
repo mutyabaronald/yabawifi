@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import {
@@ -69,7 +70,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
     console.log('🔄 Fetching campaigns for ownerId:', ownerId);
     try {
       setLoading(true);
-      const response = await axios.get(`/api/referrals/campaigns/${ownerId}?hotspotId=${hotspotId}&t=${Date.now()}`);
+      const response = await axios.get(`${API_BASE_URL}/api/referrals/campaigns/${ownerId}?hotspotId=${hotspotId}&t=${Date.now()}`);
       console.log('📊 Campaigns response:', response.data);
       if (response.data.success) {
         setCampaigns(response.data.campaigns || []);
@@ -88,7 +89,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
 
   const fetchReferrals = async () => {
     try {
-      const response = await axios.get(`/api/referrals/list/${ownerId}?t=${Date.now()}`);
+      const response = await axios.get(`${API_BASE_URL}/api/referrals/list/${ownerId}?t=${Date.now()}`);
       if (response.data.success) {
         setReferrals(response.data.referrals || []);
       }
@@ -141,7 +142,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
 
   const fetchAnalytics = async () => {
     try {
-      const response = await axios.get(`/api/referrals/analytics/${ownerId}?t=${Date.now()}`);
+      const response = await axios.get(`${API_BASE_URL}/api/referrals/analytics/${ownerId}?t=${Date.now()}`);
       if (response.data.success) {
         setAnalytics(response.data);
       }
@@ -206,7 +207,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
   const handleCreateCampaign = async () => {
     try {
       setLoading(true);
-      const response = await axios.post('/api/referrals/campaigns', {
+      const response = await axios.post(`${API_BASE_URL}/api/referrals/campaigns`, {
         ownerId,
         hotspotId,
         ...newCampaign
@@ -238,7 +239,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
   const handleUpdateCampaign = async (campaignId, updates) => {
     try {
       setLoading(true);
-      const response = await axios.put(`/api/referrals/campaigns/${campaignId}`, {
+      const response = await axios.put(`${API_BASE_URL}/api/referrals/campaigns/${campaignId}`, {
         ownerId,
         ...updates
       });
@@ -259,7 +260,7 @@ const OwnerReferrals = ({ ownerId, hotspotId }) => {
     if (window.confirm('Are you sure you want to delete this campaign?')) {
       try {
         setLoading(true);
-        const response = await axios.delete(`/api/referrals/campaigns/${campaignId}`, {
+        const response = await axios.delete(`${API_BASE_URL}/api/referrals/campaigns/${campaignId}`, {
           data: { ownerId }
         });
         

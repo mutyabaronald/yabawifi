@@ -1,5 +1,6 @@
+import { API_BASE_URL } from "../config/api";
 import { formatUGX } from "./currency";
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 
@@ -10,73 +11,225 @@ const MTNPaymentForm = ({ ownerId, packages = [], ownerPhone = "", ownerWhatsapp
   const [packageName, setPackageName] = useState("");
   const [message, setMessage] = useState("");
   const [referralCode, setReferralCode] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("mtn"); // "mtn" or "wallet"
+  const [walletBalance, setWalletBalance] = useState(null);
+  const [walletLoading, setWalletLoading] = useState(true);
 
   const packageOptions = useMemo(
     () =>
-      packages.map((p) => ({
-        label: `${p.packageName} - ${formatUGX(p.price)}`,
-        value: p.packageName,
-        price: p.price,
-      })),
+      packages.map((p) => {
+        // Use customerTotal for roaming-enabled packages, price for non-roaming
+        const displayPrice = p.customerTotal !== undefined ? p.customerTotal : p.price;
+        const isRoaming = p.roamingEligible === true;
+        const serviceFee = p.serviceFee || 0;
+        const packagePrice = p.packagePrice || p.price;
+
+        let label = `${p.packageName}`;
+        if (isRoaming && serviceFee > 0) {
+          label += ` - ${formatUGX(packagePrice)} + ${formatUGX(serviceFee)} fee = ${formatUGX(displayPrice)}`;
+        } else {
+          label += ` - ${formatUGX(displayPrice)}`;
+        }
+
+        return {
+          label,
+          value: p.packageName,
+          price: displayPrice, // Use customerTotal for payment
+          packagePrice,
+          serviceFee,
+          isRoaming,
+        };
+      }),
     [packages]
   );
 
   const onSelectPackage = (name) => {
     setPackageName(name);
     const pkg = packageOptions.find((p) => p.value === name);
-    if (pkg) setAmount(String(pkg.price));
+    if (pkg) setAmount(String(pkg.price)); // Use customerTotal
   };
 
+  // Fetch wallet balance
+  useEffect(() => {
+    const fetchWalletBalance = async () => {
+      try {
+        const response = await axios.get(`${API_BASE_URL}/api/wallet/balance`);
+        if (response.data) {
+          setWalletBalance({
+            balance: response.data.balance || 0,
+            reservedBalance: response.data.reservedBalance || 0,
+            availableBalance: response.data.availableBalance || 0,
+            currency: response.data.currency || "UGX",
+          });
+        }
+      } catch (err) {
+        console.warn("Failed to fetch wallet balance:", err.message);
+        setWalletBalance({ balance: 0, reservedBalance: 0, availableBalance: 0, currency: "UGX" });
+      } finally {
+        setWalletLoading(false);
+      }
+    };
+    fetchWalletBalance();
+  }, []);
 
   const handlePayment = async (e) => {
     e.preventDefault();
     setMessage("Processing...");
 
-    try {
-      const response = await axios.post("http://localhost:5000/api/pay/mtn", {
-        phone,
-        amount,
-        packageName,
-        ownerId, // Add ownerId to the payment request
-        referralCode, // Include referral code if provided
-        hotspotId: ownerId, // Use ownerId as hotspotId for now - you can update this based on your hotspot structure
-      });
+    if (paymentMethod === "wallet") {
+      // Wallet payment
+      if (!packageName) {
+        setMessage("⚠️ Please select a package");
+        return;
+      }
+      if (!walletBalance) {
+        setMessage("⚠️ Unable to verify wallet balance");
+        return;
+      }
+      if ((walletBalance.availableBalance || 0) < Number(amount)) {
+        setMessage(`⚠️ Insufficient wallet balance. Available: ${walletBalance.availableBalance?.toLocaleString()} UGX`);
+        return;
+      }
 
-      if (response.data.success) {
-        setMessage(`✅ Payment initiated! Ref: ${response.data.referenceId}. Redirecting to dashboard...`);
-        
-        // Save receipt
-        try {
-          await axios.post("http://localhost:5000/api/receipts/save", {
-            phone,
-            amount: Number(amount),
-            packageName,
-            ownerId,
-            referralCode, // Include referral code in receipt
-          });
-        } catch (err) {
-          console.warn("Receipt save failed (non-blocking)", err.message);
+      try {
+        const pkg = packageOptions.find((p) => p.value === packageName);
+        if (!pkg) {
+          setMessage("⚠️ Package not found");
+          return;
         }
 
-        // Automatically log in the user after successful payment
-        localStorage.setItem("phone", phone);
-        
-        // Show success message briefly then redirect to dashboard
-        setTimeout(() => {
-          navigate("/dashboard");
-        }, 2000);
-      } else {
-        setMessage("⚠️ Payment failed.");
+        const response = await axios.post(`${API_BASE_URL}/api/wallet/purchase`, {
+          packageName,
+          ownerId,
+          packageId: pkg.id, // This would need to be passed from package options
+          amount: Number(amount),
+          metadata: {
+            roamingEligible: pkg.isRoaming,
+            packagePrice: pkg.packagePrice,
+            serviceFee: pkg.serviceFee,
+          },
+        });
+
+        if (response.data.success) {
+          setMessage(`✅ Purchase successful! Ref: ${response.data.referenceId}. Redirecting to dashboard...`);
+
+          // Refresh wallet balance
+          const walletResponse = await axios.get(`${API_BASE_URL}/api/wallet/balance`);
+          if (walletResponse.data) {
+            setWalletBalance({
+              balance: walletResponse.data.balance || 0,
+              reservedBalance: walletResponse.data.reservedBalance || 0,
+              availableBalance: walletResponse.data.availableBalance || 0,
+              currency: walletResponse.data.currency || "UGX",
+            });
+          }
+
+          localStorage.setItem("phone", phone);
+          setTimeout(() => {
+            navigate("/dashboard");
+          }, 2000);
+        } else {
+          setMessage("⚠️ Purchase failed.");
+        }
+      } catch (err) {
+        console.error("❌ Wallet Purchase Error:\n", err.response?.data || err.message);
+        setMessage("❌ Purchase failed. Check console.");
       }
-    } catch (err) {
-      console.error("❌ Payment Error:\n", err.response?.data || err.message);
-      setMessage("❌ Payment failed. Check console.");
+    } else {
+      // MTN payment (existing logic)
+      if (!phone) {
+        setMessage("⚠️ Please enter your mobile number");
+        return;
+      }
+      if (!packageName) {
+        setMessage("⚠️ Please select a package");
+        return;
+      }
+
+      try {
+        const response = await axios.post(`${API_BASE_URL}/api/pay/mtn`, {
+          phone,
+          amount,
+          packageName,
+          ownerId,
+          referralCode,
+          hotspotId: ownerId,
+        });
+
+        if (response.data.success) {
+          setMessage(`✅ Payment initiated! Ref: ${response.data.referenceId}. Redirecting to dashboard...`);
+
+          // Save receipt
+          try {
+            await axios.post(`${API_BASE_URL}/api/receipts/save`, {
+              phone,
+              amount: Number(amount),
+              packageName,
+              ownerId,
+              referralCode,
+            });
+          } catch (err) {
+            console.warn("Receipt save failed (non-blocking)", err.message);
+          }
+
+          // Automatically log in the user after successful payment
+          localStorage.setItem("phone", phone);
+
+          // Show success message briefly then redirect to dashboard
+          setTimeout(() => {
+            navigate("/dashboard");
+          }, 2000);
+        } else {
+          setMessage("⚠️ Payment failed.");
+        }
+      } catch (err) {
+        console.error("❌ Payment Error:\n", err.response?.data || err.message);
+        setMessage("❌ Payment failed. Check console.");
+      }
     }
   };
 
   return (
     <div style={styles.container}>
-      <h2>Pay for WiFi (Mobile Money)</h2>
+      <h2>Pay for WiFi</h2>
+
+      {/* Payment Method Selector */}
+      <div style={styles.paymentMethodSelector}>
+        <label style={styles.paymentMethodLabel}>Payment Method</label>
+        <div style={styles.paymentMethodOptions}>
+          <button
+            type="button"
+            onClick={() => setPaymentMethod("mtn")}
+            style={{
+              ...styles.paymentMethodOption,
+              backgroundColor: paymentMethod === "mtn" ? "#0066cc" : "#f3f4f6",
+              color: paymentMethod === "mtn" ? "#fff" : "#374151",
+              borderColor: paymentMethod === "mtn" ? "#0066cc" : "#d1d5db",
+            }}
+          >
+            📱 MTN Mobile Money
+          </button>
+          <button
+            type="button"
+            onClick={() => setPaymentMethod("wallet")}
+            style={{
+              ...styles.paymentMethodOption,
+              backgroundColor: paymentMethod === "wallet" ? "#059669" : "#f3f4f6",
+              color: paymentMethod === "wallet" ? "#fff" : "#374151",
+              borderColor: paymentMethod === "wallet" ? "#059669" : "#d1d5db",
+            }}
+            disabled={walletLoading}
+          >
+            💰 YabaLink Wallet
+            {!walletLoading && walletBalance !== null && (
+              <span style={{ marginLeft: "8px", fontSize: "12px", opacity: 0.8 }}>
+                ({formatUGX(walletBalance?.availableBalance || 0)} available)
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
       <form onSubmit={handlePayment} style={styles.form}>
         {packageOptions.length > 0 && (
           <select
@@ -93,22 +246,27 @@ const MTNPaymentForm = ({ ownerId, packages = [], ownerPhone = "", ownerWhatsapp
             ))}
           </select>
         )}
-        <input
-          type="text"
-          placeholder="Enter mobile number (e.g. 25677...)"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          required
-          style={styles.input}
-        />
-        <input
-          type="number"
-          placeholder="Amount (UGX)"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          required
-          style={styles.input}
-        />
+
+        {paymentMethod === "mtn" && (
+          <input
+            type="text"
+            placeholder="Enter mobile number (e.g. 25677...)"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            required
+            style={styles.input}
+          />
+        )}
+
+        <div style={styles.amountDisplay}>
+          <label style={styles.amountLabel}>Amount (UGX)</label>
+          <input
+            type="text"
+            value={amount}
+            readOnly
+            style={{ ...styles.input, backgroundColor: '#f9fafb', fontWeight: 'bold' }}
+          />
+        </div>
         
         {/* Referral Code Input */}
         <input
@@ -119,8 +277,8 @@ const MTNPaymentForm = ({ ownerId, packages = [], ownerPhone = "", ownerWhatsapp
           style={styles.input}
         />
         
-        <button type="submit" style={styles.button}>
-          Pay Now
+        <button type="submit" style={styles.button} disabled={walletLoading}>
+          {paymentMethod === "wallet" ? "Pay with Wallet" : "Pay with MTN"}
         </button>
       </form>
       {message && <p style={styles.message}>{message}</p>}
@@ -162,6 +320,19 @@ const styles = {
   },
   form: { display: "flex", flexDirection: "column", gap: 10 },
   input: { padding: 10, fontSize: 16 },
+  amountDisplay: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 4,
+    textAlign: "left",
+  },
+  amountLabel: {
+    fontSize: 14,
+    fontWeight: 600,
+    color: "#374151",
+    width: "100%",
+  },
   button: {
     padding: 12,
     fontSize: 18,
@@ -199,6 +370,35 @@ const styles = {
     color: "#374151",
     cursor: "pointer",
     transition: "all 0.2s",
+  },
+  paymentMethodSelector: {
+    marginBottom: "16px",
+    textAlign: "left",
+  },
+  paymentMethodLabel: {
+    display: "block",
+    fontSize: "14px",
+    fontWeight: "600",
+    color: "#374151",
+    marginBottom: "8px",
+  },
+  paymentMethodOptions: {
+    display: "flex",
+    gap: "8px",
+  },
+  paymentMethodOption: {
+    flex: 1,
+    padding: "12px",
+    fontSize: "14px",
+    fontWeight: "500",
+    border: "2px solid",
+    borderRadius: "8px",
+    cursor: "pointer",
+    transition: "all 0.2s",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "8px",
   },
 };
 

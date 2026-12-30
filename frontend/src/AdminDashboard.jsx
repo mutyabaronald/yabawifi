@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "./config/api";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
@@ -91,7 +92,7 @@ function OwnerHotspotsMap({ ownerId }) {
     (async () => {
       try {
         const res = await axios.get(
-          `http://localhost:5000/api/hotspots/owner/${ownerId}`,
+          `${API_BASE_URL}/api/hotspots/owner/${ownerId}`,
         );
         const hs = res.data.hotspots || [];
         setHotspots(hs);
@@ -308,7 +309,7 @@ function AdminDashboard() {
   useEffect(() => {
     if (!ownerId) return;
     axios
-      .get(`http://localhost:5000/api/notifications/admin/${ownerId}?limit=50`)
+      .get(`${API_BASE_URL}/api/notifications/admin/${ownerId}?limit=50`)
       .then((res) => {
         const list = (res.data && res.data.notifications) || [];
         setNotifications(list);
@@ -319,7 +320,7 @@ function AdminDashboard() {
       });
     axios
       .get(
-        `http://localhost:5000/api/notifications/counts/${ownerId}?type=admin`,
+        `${API_BASE_URL}/api/notifications/counts/${ownerId}?type=admin`,
       )
       .then((res) => {
         setUnreadCount((res.data && res.data.unreadCount) || 0);
@@ -582,7 +583,7 @@ function AdminDashboard() {
   const fetchHotspots = async (oid) => {
     try {
       const res = await axios.get(
-        `http://localhost:5000/api/hotspots/owner/${oid}`,
+        `${API_BASE_URL}/api/hotspots/owner/${oid}`,
       );
       const hotspots = res.data.hotspots || [];
       setDevicesView((s) => ({
@@ -605,7 +606,7 @@ function AdminDashboard() {
   const fetchHotspotsForOwner = async () => {
     try {
       const response = await axios.get(
-        `http://localhost:5000/api/hotspots/owner/${ownerId}`,
+        `${API_BASE_URL}/api/hotspots/owner/${ownerId}`,
       );
       setHotspots(response.data?.hotspots || response.data || []);
     } catch (error) {
@@ -631,7 +632,7 @@ function AdminDashboard() {
       try {
         console.log("Polling for voucher statistics...");
         const response = await fetch(
-          `http://localhost:5000/api/vouchers/owner/${ownerId}`,
+          `${API_BASE_URL}/api/vouchers/owner/${ownerId}`,
         );
         const data = await response.json();
 
@@ -675,7 +676,7 @@ function AdminDashboard() {
     try {
       console.log("Fetching voucher stats via API for ownerId:", ownerId);
       const response = await fetch(
-        `http://localhost:5000/api/vouchers/owner/${ownerId}`,
+        `${API_BASE_URL}/api/vouchers/owner/${ownerId}`,
       );
       const data = await response.json();
 
@@ -717,7 +718,7 @@ function AdminDashboard() {
     setDevicesView((s) => ({ ...s, loading: true, error: "" }));
     try {
       const res = await axios.get(
-        `http://localhost:5000/api/hotspots/${hotspotId}/devices`,
+        `${API_BASE_URL}/api/hotspots/${hotspotId}/devices`,
       );
       setDevicesView((s) => ({
         ...s,
@@ -743,7 +744,7 @@ function AdminDashboard() {
     if (!window.confirm("Remove this device?")) return;
     try {
       await axios.delete(
-        `/api/hotspots/${devicesView.selectedHotspotId}/devices/${deviceId}`,
+        `${API_BASE_URL}/api/hotspots/${devicesView.selectedHotspotId}/devices/${deviceId}`,
       );
       fetchDevices(devicesView.selectedHotspotId);
     } catch (e) {
@@ -764,7 +765,7 @@ function AdminDashboard() {
     setHsError("");
     setHsCreating(true);
     try {
-      const res = await axios.post("/api/hotspots/add", {
+      const res = await axios.post(`${API_BASE_URL}/api/hotspots/add`, {
         ownerId,
         hotspotName: hsName,
         routerType: hsRouterType,
@@ -794,7 +795,7 @@ function AdminDashboard() {
     setLinkError("");
     try {
       await axios.post(
-        `/api/hotspots/${devicesView.selectedHotspotId}/devices`,
+        `${API_BASE_URL}/api/hotspots/${devicesView.selectedHotspotId}/devices`,
         {
           type: linkType,
           macAddress: linkMac,
@@ -835,7 +836,7 @@ const fetchDevicesForOwner = async () => {
   if (!ownerId) return;
   try {
   const response = await axios.get(
-      `http://localhost:5000/api/devices/owner/${ownerId}`,
+      `${API_BASE_URL}/api/devices/owner/${ownerId}`,
       { headers: deviceAuthHeaders() },
     );
       if (response.data.success) {
@@ -853,7 +854,7 @@ const fetchDevicesForOwner = async () => {
     }
 
     try {
-      await axios.delete(`http://localhost:5000/api/devices/${deviceId}`, {
+      await axios.delete(`${API_BASE_URL}/api/devices/${deviceId}`, {
       headers: deviceAuthHeaders(),
     });
       setDeviceMessage("Device unlinked successfully");
@@ -873,7 +874,7 @@ const fetchDevicesForOwner = async () => {
         setRouterLogsError("");
       }
       const res = await axios.get(
-        `http://localhost:5000/api/devices/${device.deviceId}/logs?limit=200`,
+        `${API_BASE_URL}/api/devices/${device.deviceId}/logs?limit=200`,
         { headers: deviceAuthHeaders() },
       );
       if (res.data?.success) {
@@ -998,9 +999,9 @@ const fetchDevicesForOwner = async () => {
       // Fetch both reviews and statistics
       const [reviewsResponse, statsResponse] = await Promise.all([
         axios.get(
-          `http://localhost:5000/api/reviews/owner/${ownerId}?${params}`,
+          `${API_BASE_URL}/api/reviews/owner/${ownerId}?${params}`,
         ),
-        axios.get(`http://localhost:5000/api/reviews/owner/${ownerId}/stats`),
+        axios.get(`${API_BASE_URL}/api/reviews/owner/${ownerId}/stats`),
       ]);
 
       if (reviewsResponse.data.success) {
@@ -1090,7 +1091,7 @@ const fetchDevicesForOwner = async () => {
   const handleReviewAction = async (reviewId, action, data = {}) => {
     try {
       const response = await axios.post(
-        `http://localhost:5000/api/reviews/${reviewId}/${action}`,
+        `${API_BASE_URL}/api/reviews/${reviewId}/${action}`,
         data,
       );
       if (response.data.success) {
@@ -1106,7 +1107,7 @@ const fetchDevicesForOwner = async () => {
 
     try {
       const response = await axios.post(
-        `http://localhost:5000/api/reviews/reviews/${reviewId}/reply`,
+        `${API_BASE_URL}/api/reviews/reviews/${reviewId}/reply`,
         {
           ownerId,
           reply: replyText.trim(),
@@ -1377,7 +1378,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
             }
 
             await axios.put(
-              `http://localhost:5000/api/devices/${targetId}`,
+              `${API_BASE_URL}/api/devices/${targetId}`,
               normalized,
               { timeout: 20000, headers: deviceAuthHeaders() },
             );
@@ -1411,7 +1412,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
           }
 
           await axios.put(
-            `http://localhost:5000/api/devices/${targetId}`,
+            `${API_BASE_URL}/api/devices/${targetId}`,
             normalized,
             { timeout: 20000, headers: deviceAuthHeaders() },
           );
@@ -1419,7 +1420,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
           setDeviceId(targetId);
         } else {
           const response = await axios.post(
-            "http://localhost:5000/api/devices",
+            `${API_BASE_URL}/api/devices`,
             {
               ...normalized,
               ownerId,
@@ -1450,7 +1451,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
         }
 
         const scriptResponse = await axios.get(
-          `http://localhost:5000/api/provisioning/script?deviceId=${newDeviceId}`,
+          `${API_BASE_URL}/api/provisioning/script?deviceId=${newDeviceId}`,
           { timeout: 20000, headers: deviceAuthHeaders() },
         );
         setProvisioningScript(scriptResponse.data);
@@ -1513,8 +1514,8 @@ sshUser: existingDevice.sshUser || prev.sshUser,
         if (document.visibilityState !== "visible") return;
         const endpoint =
           pollType === "cisco"
-            ? `http://localhost:5000/api/devices/${pollDeviceId}/ssh-check`
-            : `http://localhost:5000/api/devices/status/${pollDeviceId}`;
+            ? `${API_BASE_URL}/api/devices/${pollDeviceId}/ssh-check`
+            : `${API_BASE_URL}/api/devices/status/${pollDeviceId}`;
 
         const response = await axios.get(endpoint, {
  timeout: 20000,
@@ -1633,11 +1634,11 @@ sshUser: existingDevice.sshUser || prev.sshUser,
     if (ownerId && activeSection === "payments") {
       // Fetch wallet info when wallet tab is open
       axios
-        .get(`http://localhost:5000/api/owners/${ownerId}/wallet/balance`)
+        .get(`${API_BASE_URL}/api/owners/${ownerId}/wallet/balance`)
         .then((res) => setWalletBalance(res.data.balance || 0))
         .catch(() => setWalletBalance(0));
       axios
-        .get(`http://localhost:5000/api/owners/${ownerId}/wallet/transactions`)
+        .get(`${API_BASE_URL}/api/owners/${ownerId}/wallet/transactions`)
         .then((res) => setWalletTx(res.data.transactions || []))
         .catch(() => setWalletTx([]));
     }
@@ -1651,12 +1652,12 @@ sshUser: existingDevice.sshUser || prev.sshUser,
       const fetchAll = async () => {
         try {
           const [devRes, statsRes] = await Promise.all([
-            axios.get(`http://localhost:5000/api/devices/owner/${ownerId}`, {
+            axios.get(`${API_BASE_URL}/api/devices/owner/${ownerId}`, {
             timeout: 20000,
               headers: deviceAuthHeaders(),
             }),
             axios.get(
-              `http://localhost:5000/api/devices/owner/${ownerId}/stats`,
+              `${API_BASE_URL}/api/devices/owner/${ownerId}/stats`,
               { timeout: 20000, headers: deviceAuthHeaders() },
             ),
           ]);
@@ -1775,7 +1776,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
   const handleWithdraw = async () => {
     setWalletMsg("");
     try {
-      await axios.post(`/api/owners/${ownerId}/wallet/withdraw`, {
+      await axios.post(`${API_BASE_URL}/api/owners/${ownerId}/wallet/withdraw`, {
         amount: Number(withdrawAmount),
         mobileMoneyNumber,
         provider: "mtn",
@@ -1784,11 +1785,11 @@ sshUser: existingDevice.sshUser || prev.sshUser,
       setWithdrawAmount("");
       setMobileMoneyNumber("");
       const balRes = await axios.get(
-        `http://localhost:5000/api/owners/${ownerId}/wallet/balance`,
+        `${API_BASE_URL}/api/owners/${ownerId}/wallet/balance`,
       );
       setWalletBalance(balRes.data.balance || 0);
       const txRes = await axios.get(
-        `http://localhost:5000/api/owners/${ownerId}/wallet/transactions`,
+        `${API_BASE_URL}/api/owners/${ownerId}/wallet/transactions`,
       );
       setWalletTx(txRes.data.transactions || []);
     } catch (err) {
@@ -1807,7 +1808,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
       formData.append("ownerId", ownerId);
       formData.append("hotspotId", selectedBrandingHotspot);
 
-      const response = await axios.post("/api/branding/upload", formData, {
+      const response = await axios.post(`${API_BASE_URL}/api/branding/upload`, formData, {
         headers: {
           "Content-Type": "multipart/form-data",
         },
@@ -1847,7 +1848,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
         timestamp: new Date().toISOString(),
       };
 
-      await axios.post("/api/branding/save", brandingPayload);
+      await axios.post(`${API_BASE_URL}/api/branding/save`, brandingPayload);
       alert("Branding saved as draft successfully!");
     } catch (error) {
       console.error("Save error:", error);
@@ -1865,7 +1866,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
         timestamp: new Date().toISOString(),
       };
 
-      await axios.post("/api/branding/publish", brandingPayload);
+      await axios.post(`${API_BASE_URL}/api/branding/publish`, brandingPayload);
       alert("Branding published successfully! Changes are now live.");
     } catch (error) {
       console.error("Publish error:", error);
@@ -1879,7 +1880,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
       const fetchBrandingData = async () => {
         try {
           const response = await axios.get(
-            `/api/branding/${ownerId}/${selectedBrandingHotspot}`,
+            `${API_BASE_URL}/api/branding/${ownerId}/${selectedBrandingHotspot}`,
           );
           if (response.data.success) {
             setBrandingData(response.data.branding);
@@ -1906,7 +1907,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
 
   const fetchPackages = async (resolvedOwnerId) => {
     try {
-      const response = await fetch(`/api/packages/${resolvedOwnerId}`);
+      const response = await fetch(`${API_BASE_URL}/api/packages/${resolvedOwnerId}`);
       if (response.ok) {
         const data = await response.json();
         setPackages(data);
@@ -1945,7 +1946,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
     };
 
     try {
-      const response = await fetch(`/api/packages/${ownerId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/packages/${ownerId}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -1973,7 +1974,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
   const toggleStatus = async (pkg) => {
     try {
       const response = await fetch(
-        `/api/packages/${ownerId}/${pkg.id}/toggle`,
+        `${API_BASE_URL}/api/packages/${ownerId}/${pkg.id}/toggle`,
         {
           method: "PUT",
           headers: {
@@ -1994,7 +1995,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
 
   const deletePackage = async (pkgId) => {
     try {
-      const response = await fetch(`/api/packages/${ownerId}/${pkgId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/packages/${ownerId}/${pkgId}`, {
         method: "DELETE",
       });
 
@@ -2213,7 +2214,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
   const handleDeleteHotspot = async (hotspotId) => {
     if (window.confirm("Are you sure you want to delete this hotspot?")) {
       try {
-        await axios.delete(`/api/hotspots/${hotspotId}`);
+        await axios.delete(`${API_BASE_URL}/api/hotspots/${hotspotId}`);
         setHotspots((prev) => prev.filter((h) => h.id !== hotspotId));
       } catch (error) {
         console.error("Error deleting hotspot:", error);
@@ -5024,7 +5025,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
                             }
                             try {
                               const response = await axios.get(
-                                `http://localhost:5000/api/devices/${targetId}/ping`,
+                                `${API_BASE_URL}/api/devices/${targetId}/ping`,
                               );
                               if (response.data.success) {
                                 alert(
@@ -5242,7 +5243,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
                     Filter
                   </button>
                   <a
-                    href={`/api/owners/${ownerId}/reports/export/csv`}
+                    href={`${API_BASE_URL}/api/owners/${ownerId}/reports/export/csv`}
                     style={{
                       padding: "8px 12px",
                       background: "var(--accent)",
@@ -5494,7 +5495,7 @@ sshUser: existingDevice.sshUser || prev.sshUser,
                 >
                   <div style={{ fontWeight: 600 }}>Recent Transactions</div>
                   <a
-                    href={`/api/owners/${ownerId}/reports/export/csv`}
+                    href={`${API_BASE_URL}/api/owners/${ownerId}/reports/export/csv`}
                     style={{
                       color: "#2563eb",
                       textDecoration: "none",

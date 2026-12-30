@@ -1,3 +1,4 @@
+import { API_BASE_URL } from "../config/api";
 import { formatUGX } from "../components/currency";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
@@ -52,9 +53,9 @@ export default function OwnerStats({ ownerId }) {
         // Fetch receipts & packages to compute most of the widgets
         const params = new URLSearchParams({ range });
         const [receiptsRes, packagesRes, routersRes] = await Promise.all([
-          fetch(`/api/receipts/owner/${encodeURIComponent(ownerId)}?${params.toString()}`),
-          fetch(`/api/packages/${encodeURIComponent(ownerId)}`),
-          fetch(`/api/routers/by-owner/${encodeURIComponent(ownerId)}`),
+          fetch(`${API_BASE_URL}/api/receipts/owner/${encodeURIComponent(ownerId)}?${params.toString()}`),
+          fetch(`${API_BASE_URL}/api/packages/${encodeURIComponent(ownerId)}`),
+          fetch(`${API_BASE_URL}/api/routers/by-owner/${encodeURIComponent(ownerId)}`),
         ]);
 
         const receiptsJson = receiptsRes.ok ? await receiptsRes.json() : { receipts: [] };
@@ -97,7 +98,7 @@ export default function OwnerStats({ ownerId }) {
         let telemetry = null;
         if (routers.length > 0) {
           try {
-            const telRes = await fetch(`/api/routers/${encodeURIComponent(routers[0].id)}/telemetry`);
+            const telRes = await fetch(`${API_BASE_URL}/api/routers/${encodeURIComponent(routers[0].id)}/telemetry`);
             if (telRes.ok) {
               telemetry = (await telRes.json()).telemetry;
             }

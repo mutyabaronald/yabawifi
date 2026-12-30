@@ -1,5 +1,7 @@
+import { API_BASE_URL } from "./config/api";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import LegalFooter from "./components/LegalFooter";
 
 function SuperAdminLogin() {
   const navigate = useNavigate();
@@ -27,7 +29,7 @@ function SuperAdminLogin() {
     }
     setLoading(true);
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(`${apiBase}/api/admin/superadmin/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -61,7 +63,7 @@ function SuperAdminLogin() {
     try {
       setForgotLoading(true);
       setForgotMessage("");
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+      const apiBase = API_BASE_URL;
       const res = await fetch(
         `${apiBase}/api/admin/superadmin/forgot-password`,
         {
@@ -200,6 +202,7 @@ function SuperAdminLogin() {
           </div>
         </div>
       </form>
+      <LegalFooter />
     </div>
   );
 }

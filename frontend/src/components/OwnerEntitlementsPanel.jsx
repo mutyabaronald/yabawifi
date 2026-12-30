@@ -1,6 +1,7 @@
+import { API_BASE_URL } from "../config/api";
 import { useCallback, useEffect, useState } from "react";
 
-const apiBase = import.meta.env.VITE_API_URL || "http://localhost:5000";
+const apiBase = API_BASE_URL;
 
 function OwnerEntitlementsPanel({ ownerId }) {
   const [loading, setLoading] = useState(true);
